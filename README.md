@@ -2,6 +2,8 @@
 
 **Explosions, feux et fumées volumétriques pour GTA VI sur PC, avec frappe aérienne et bombe nucléaire à l'échelle réelle.**
 
+Ce mod a été créé avec l'IA (Claude, d'Anthropic).
+
 Français · [English](README.en.md)
 
 ![Explosion nucléaire de 1000 kt, puis de 20 kt](docs/nucleaire.png)
@@ -44,11 +46,6 @@ Les réglages sont expliqués dans `volumetriks.ini` et relus en jeu.
 - **Pas d'effet volumétrique ?** Vérifiez Ray Reconstruction, puis `plugins\volumetriks.log`.
 
 Compilation, mesures et détails : [notes de développement](docs/DEVELOPPEMENT.md).
-
-## Contributeurs
-
-- [ztaxEvador](https://github.com/ztaxEvador) : idée, direction et essais en jeu
-- [Claude](https://claude.com/claude-code) (Anthropic) : écriture du code
 
 ## Crédits
 
