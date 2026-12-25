@@ -39,7 +39,7 @@ struct Tir{uint64_t id=0;V pos;float age=0;std::shared_ptr<const Relief> relief;
  int type=FRAPPE;float kt=20;
  int n=0;std::array<V,NB_BOMBES> impact{};std::array<float,NB_BOMBES> quand{};V dir{.7f,0,-.71f};
  float echelle=1,duree=0;std::array<uint8_t,NB_BOMBES> style{};bool air=false;
- std::array<V,NB_BOMBES> sens{};std::array<float,NB_BOMBES> force{},feu{};V teinte;float chauffe=0;bool flaque=false; /* brasier etale au sol : cocktail Molotov */bool eau=false; /* a la surface de l'eau */bool pneu=false;float sol=0; /* pneu eclate, hauteur du sol */bool touche=false; /* arme a feu : tir.hpp */}; // air : explosion loin du sol // style : variante de chaque explosion // explosions du jeu : volume reduit, duree propre, pas de bombe qui tombe (dir nul) // frappe : impacts et trajectoire des bombes
+ std::array<V,NB_BOMBES> sens{};std::array<float,NB_BOMBES> force{},feu{};V teinte;float chauffe=0;bool flaque=false; /* brasier etale au sol : cocktail Molotov */bool eau=false; /* a la surface de l'eau */bool pneu=false;float sol=0; /* pneu eclate, hauteur du sol */ /* accident : sens[0] de l'obstacle vers la voiture, sens[1] vitesse restante, force[0] vitesse perdue (m/s), force[1] demi-largeur du contact, feu[0] part de terre */bool touche=false; /* arme a feu : tir.hpp */}; // air : explosion loin du sol // style : variante de chaque explosion // explosions du jeu : volume reduit, duree propre, pas de bombe qui tombe (dir nul) // frappe : impacts et trajectoire des bombes
 
 // ---- lois d'echelle de l'explosion nucleaire (ordres de grandeur publics, Glasstone & Dolan), W en kilotonnes
 struct Nuke{float feu=0,hauteur=0,chapeau=0,pied=0,poussiere=0,choc=0,chaleur=0;};
@@ -88,7 +88,7 @@ struct Reglages{ // memes noms que dans airstrike.ini
  float TireBurst=1,RealSun=1,WaterBlast=1,CrashSmoke=1,CrashAmount=1,EngineSmoke=1,EngineAmount=1,RemoveEngineFx=1;
  float Volumetrics=1,SmokeDensity=1,DustDensity=1,PlumeScale=1,FireballRadius=9,PlumeDuration=35,SmokeHalfLife=22,
  ShockRadius=28,ShockSpeed=140,Buoyancy=1,Vorticity=1,WindX=2,WindY=.5f,FireBrightness=1,FlashPower=1,SmokeOpacity=1,SmokeBrightness=1,
- Resolution=.67f,PressureIterations=16,AfterDLSS=0,VramReserve=300,DlssGuide=1,DlssJitter=1,Debug=0;
+ Resolution=.67f,PressureIterations=16,AfterDLSS=0,VramReserve=300,GpuBudget=5,DlssGuide=1,DlssJitter=1,Debug=0;
  Ciel ciel; // pas un reglage : mis a jour a chaque image
 };
 
@@ -112,7 +112,7 @@ inline Reglages lire_reglages(const std::filesystem::path&p){
  G(ImpulseStrength,0,80);G(ImpulseRadius,0,80);G(Sounds,0,1);G(RagdollStyle,0,2);G(SpinStrength,0,3);G(TrafficDensity,0,1);G(TrafficSeconds,0,600);G(SoundVolume,0,1);G(SoundDelay,0,1);G(GameSounds,0,1);G(ThrowPeds,0,1);G(ThrowObjects,0,1);G(ThrowPlayer,0,1);G(MaxThrown,0,3000);G(NukeThrowRange,100,8000);G(GroundWait,0,30);G(MoveStreamingFocus,0,1);
  G(TireSmoke,0,1);G(DirtDust,0,1);G(TireAmount,.2f,3);G(DustAmount,.2f,3);G(SmokeInteraction,0,2);G(RemoveTireFx,0,2);G(GunSmoke,0,1);G(GunAmount,.2f,3);G(RemoveGunFx,0,2);G(JetVapor,0,1);G(TireBurst,0,1);G(RealSun,0,1);G(WaterBlast,0,1);G(CrashSmoke,0,1);G(CrashAmount,.2f,2);G(EngineSmoke,0,1);G(EngineAmount,.2f,2);G(RemoveEngineFx,0,1);G(JetVaporAmount,.2f,3);G(Volumetrics,0,1);G(SmokeDensity,0,4);G(DustDensity,0,4);G(PlumeScale,.4f,2.5f);G(FireballRadius,4,16);G(PlumeDuration,8,180);G(SmokeHalfLife,3,120);
  G(ShockRadius,10,45);G(ShockSpeed,20,340);G(Buoyancy,0,3);G(Vorticity,0,3);G(WindX,-10,10);G(WindY,-10,10);G(FireBrightness,0,8);G(FlashPower,0,4);G(SmokeOpacity,.1f,4);G(SmokeBrightness,.1f,4);
- G(Resolution,.25f,1);G(PressureIterations,4,60);G(AfterDLSS,0,1);G(VramReserve,100,3000);G(Debug,0,1);
+ G(Resolution,.25f,1);G(PressureIterations,4,60);G(AfterDLSS,0,1);G(VramReserve,100,3000);G(GpuBudget,0,30);G(Debug,0,1);
 #undef G
  return r;}
 // ce qui entoure la fumee a un instant donne

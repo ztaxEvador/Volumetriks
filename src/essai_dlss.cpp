@@ -48,6 +48,11 @@ int main(){const UINT W=1280,H=720;
  p.p[AVANT]=autre.Get();image(.6f);verifie(vue_couleur!=co.Get()&&vu_guide==autre.Get()&&p.p[AVANT]==autre.Get(),"un guide deja fourni par le jeu est respecte");p.p[AVANT]=nullptr;
  {std::lock_guard g(dlss::partage.mx);dlss::partage.r.DlssGuide=0;}image(.7f);verifie(vue_couleur!=co.Get()&&!vu_guide,"DlssGuide = 0 : aucun guide");
  {std::lock_guard g(dlss::partage.mx);dlss::partage.r.DlssGuide=1;}{std::lock_guard g(dlss::partage.mx);dlss::partage.tirs.clear();}vu_guide=nullptr;dlss::detour(l.Get(),nullptr,(Param*)&p,nullptr);run();verifie(vue_couleur==co.Get()&&!vu_guide,"rien a dessiner : l'appel du jeu passe intact");
+ // ---- budget de la carte graphique : la finesse baisse, l'image reste, puis tout revient
+ {auto regle=[](float b){std::lock_guard g(dlss::partage.mx);dlss::partage.r.GpuBudget=b;};verifie(dit_.find("effets prepares a l'avance")!=std::string::npos&&dit_.find("echauffement impossible")==std::string::npos,"effets prepares au chargement, avec leur reserve");
+  bool vu=true;size_t r0=dlss::moteur.tenues;regle(.001f);for(int i=0;i<140;i++){vu&=image(.8f+i*.01f)&&vue_couleur!=co.Get();}verifie(dlss::moteur.cran==4&&vu,"budget depasse : finesse reduite de moitie, l'effet reste a l'image");
+  regle(0);for(int i=0;i<3;i++)image(2.3f+i*.01f);verifie(dlss::moteur.cran==8,"budget coupe : pleine finesse");regle(5);verifie(dlss::moteur.tenues>=r0&&dlss::moteur.commande==nullptr,"aucune texture creee pendant l'explosion");
+  auto s=fluidite::carte.dire();printf("    | %s\n",s.c_str());verifie(s.find("Ray Reconstruction")!=std::string::npos,"temps de la carte graphique releves");}
  verifie(!dlss::casse,"aucun arret de securite");
  // ---- rebranchement
  HMODULE k32=GetModuleHandleW(L"kernel32.dll");void*nv=(void*)GetProcAddress(k32,"GetTickCount64");void*mod=(void*)GetProcAddress(GetModuleHandleW(L"d3d12.dll"),"D3D12CreateDevice");void*caze=(void*)&dlss::detour;

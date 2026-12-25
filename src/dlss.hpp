@@ -61,13 +61,23 @@ inline void noter_recalage(){static int n=0;if(!brume.lu)return;brume.lu=false;i
 inline bool brume_prete(){int e=etat_brume;if(e==0){etat_brume=1;ComPtr<ID3D12Device> d=moteur.dev;std::thread([d]{bool r=false;try{r=brume.init(d.Get());}catch(...){}if(r)journal("moteur de condensation pret");else journal("condensation refusee : %s",brume.erreur.c_str());etat_brume=r?2:3;}).detach();}return e==2;}
 // La fumee de pneus occupe environ 110 Mo : elle n'est chargee que lorsqu'elle sert, hors du fil d'affichage.
 inline bool gomme_prete(){int e=etat_gomme;if(e==0){etat_gomme=1;ComPtr<ID3D12Device> d=moteur.dev;std::thread([d]{bool r=false;try{r=gomme.init(d.Get());}catch(...){}if(r)journal("moteur de fumee de pneus pret");else journal("fumee de pneus refusee : %s",gomme.erreur.c_str());etat_gomme=r?2:3;}).detach();}return e==2;}
+// Chronometre de la carte graphique : trois reperes par image, relus seize images plus tard, quand elle les a surement ecrits.
+struct Chrono{static constexpr UINT N=16;ComPtr<ID3D12QueryHeap> h;ComPtr<ID3D12Resource> lu;uint64_t*p=nullptr;double ms=0;UINT k=0;bool avec[N]{};
+ bool init(ID3D12Device*d,UINT64 f){if(!f)return false;D3D12_QUERY_HEAP_DESC q{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,N*4,0};D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};D3D12_RESOURCE_DESC r{};r.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;r.Width=N*32;r.Height=r.DepthOrArraySize=r.MipLevels=1;r.SampleDesc.Count=1;r.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+  if(FAILED(d->CreateQueryHeap(&q,IID_PPV_ARGS(&h)))||FAILED(d->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&lu)))||FAILED(lu->Map(0,nullptr,(void**)&p)))return false;memset(p,0,N*32);ms=1000./double(f);return true;}
+ bool possible(ID3D12GraphicsCommandList*l)const{auto t=l->GetType();return ms>0&&(t==D3D12_COMMAND_LIST_TYPE_DIRECT||t==D3D12_COMMAND_LIST_TYPE_COMPUTE);}
+ void debut(ID3D12GraphicsCommandList*l,float budget){k=(k+1)%N;auto*a=p+k*4;if(a[0]&&a[1]>=a[0]&&a[2]>=a[1]){float m=float((a[1]-a[0])*ms),r=float((a[2]-a[1])*ms);if(m<1000&&r<1000){fluidite::carte.noter(m,r,avec[k]);moteur.adapter(m,budget);}}memset(a,0,32);marque(l,0);}
+ void marque(ID3D12GraphicsCommandList*l,UINT i){l->EndQuery(h.Get(),D3D12_QUERY_TYPE_TIMESTAMP,k*4+i);}
+ void fin(ID3D12GraphicsCommandList*l,bool a){marque(l,2);avec[k]=a;l->ResolveQueryData(h.Get(),D3D12_QUERY_TYPE_TIMESTAMP,k*4,3,lu.Get(),UINT64(k)*32);}};
+inline Chrono chrono;inline std::atomic<float> budget_carte{5};
 inline bool dessiner(ID3D12GraphicsCommandList*l,Carte k,bool avant,ID3D12Resource*&remplace,bool&ap){
  auto*co=(ID3D12Resource*)k.res("Color"),*de=(ID3D12Resource*)k.res("Depth");if(!co||!de)return false;if(avant){vu_eval=secondes();dis("ap","premier appel DLSS recu");}
  std::vector<Tir> tirs;Reglages g;Monde monde;uint64_t nb,nbv;bool avion;{std::lock_guard v(partage.mx);nbv=partage.nbv;avion=partage.avion;tirs=partage.tirs;g=partage.r;monde=partage.monde;nb=partage.nb;}
- guider=g.DlssGuide>.5f;if(casse||!g.Volumetrics)return false;ap=g.AfterDLSS>.5f;if(avant==ap)return false;
+ guider=g.DlssGuide>.5f;budget_carte=g.GpuBudget;if(casse||!g.Volumetrics)return false;ap=g.AfterDLSS>.5f;if(avant==ap)return false;
  // le moteur se prepare des le premier appel : rien ne se fige au moment de la detonation
- int e=etat.load();if(e==0){ComPtr<ID3D12Device> d;if(FAILED(l->GetDevice(IID_PPV_ARGS(&d))))return false;etat=1;std::thread([d]{bool r=false;try{r=moteur.init(d.Get());}catch(...){}if(r){journal("moteur volumetrique pret");etat=2;pret=true;}else{journal("moteur refuse : %s",moteur.erreur.c_str());casse=true;}}).detach();return false;}if(e!=2)return false;
- std::lock_guard v(rmx);if(!moteur.bruit){moteur.bruits(l);return false;}if(tirs.empty())moteur.prepare(tirs,0,0,g,DXGI_FORMAT_UNKNOWN);
+ int e=etat.load();if(e==0){ComPtr<ID3D12Device> d;if(FAILED(l->GetDevice(IID_PPV_ARGS(&d))))return false;etat=1;std::thread([d]{bool r=false;try{double t0=secondes();r=moteur.init(d.Get());if(r&&!moteur.echauffer()){journal("echauffement impossible : la premiere explosion pourra accrocher");}if(r&&chrono.init(d.Get(),moteur.frequence))journal("effets prepares a l'avance en %.1f s, %d Mo de textures en reserve",secondes()-t0,int(moteur.tenues*OCTETS>>20));}catch(...){}if(r){journal("moteur volumetrique pret");etat=2;pret=true;}else{journal("moteur refuse : %s",moteur.erreur.c_str());casse=true;}}).detach();return false;}if(e!=2)return false;
+ std::lock_guard v(rmx);if(!moteur.bruit){moteur.bruits(l);return false;}if(tirs.empty()){moteur.prepare(tirs,0,0,g,DXGI_FORMAT_UNKNOWN);
+  if(!ap){static UINT aw=0,ah=0;static int stable=0;UINT w=k.u("DLSS.Render.Subrect.Dimensions.Width"),h=k.u("DLSS.Render.Subrect.Dimensions.Height");if(!w||!h){auto d=co->GetDesc();w=UINT(d.Width);h=d.Height;}if(w!=aw||h!=ah){aw=w;ah=h;stable=0;}else if(++stable==30&&w>=64&&h>=64)moteur.tailler(w,h,g,DXGI_FORMAT_R16G16B16A16_FLOAT);}}
  bool veut=nb&&(g.TireSmoke>.5f||g.DirtDust>.5f||g.EngineSmoke>.5f||g.CrashSmoke>.5f)&&gomme_prete();bool vole=(avion||nbv)&&g.JetVapor>.5f&&brume_prete()&&nbv;if(tirs.empty()&&!veut&&!vole)return false;
  UINT W=k.u("DLSS.Render.Subrect.Dimensions.Width"),H=k.u("DLSS.Render.Subrect.Dimensions.Height");auto dc=co->GetDesc(),dd=de->GetDesc();if(!W||!H){W=UINT(dc.Width);H=dc.Height;}if(W>dc.Width||H>dc.Height||W>dd.Width||H>dd.Height||dc.SampleDesc.Count>1||dd.SampleDesc.Count>1||W<64||H<64){dis("taille","tailles inattendues, pas de volumetrique");return false;}
  // la meme lumiere pour les trois moteurs ; pneus et avions partent d'une mesure de l'image, deja un peu coloree
@@ -88,11 +98,11 @@ inline bool dessiner(ID3D12GraphicsCommandList*l,Carte k,bool avant,ID3D12Resour
  if(im==co)return false;remplace=im;return true;}
 inline bool garde(ID3D12GraphicsCommandList*l,void*p,bool av,ID3D12Resource**r,bool*ap){__try{return dessiner(l,Carte{p},av,*r,*ap);}__except(EXCEPTION_EXECUTE_HANDLER){casse=true;return false;}}
 inline unsigned detour(ID3D12GraphicsCommandList*l,const void*h,void*p,void*cb){if(prof||!l||!p||casse)return vrai(l,h,p,cb);struct G{G(){prof++;}~G(){prof--;}}g;
- ID3D12Resource*r=nullptr;bool ap=false;double t0=secondes();bool d=garde(l,p,true,&r,&ap);fluidite::rendu((secondes()-t0)*1000);Carte k{p};void*anc=nullptr;bool guide=false;static constexpr const char*AVANT="DLSSD.ColorBeforeTransparency";if(d&&r){anc=k.res("Color");k.met("Color",r);
+ ID3D12Resource*r=nullptr;bool ap=false;const bool mesure=etat==2&&chrono.possible(l);if(mesure)chrono.debut(l,budget_carte);double t0=secondes();bool d=garde(l,p,true,&r,&ap);fluidite::rendu((secondes()-t0)*1000);Carte k{p};void*anc=nullptr;bool guide=false;static constexpr const char*AVANT="DLSSD.ColorBeforeTransparency";if(d&&r){anc=k.res("Color");k.met("Color",r);
   // L'image d'origine sert de guide "avant transparence" : le Ray Reconstruction sait alors quels pixels sont de la fumee
   // ou du feu, et ne les prend plus pour du bruit (trainees, particules effacees). Le guide du jeu, s'il existe, est garde.
   if(anc&&guider&&!k.res(AVANT)){k.met(AVANT,anc);guide=true;dis("guide","Ray Reconstruction : image sans fumee donnee en guide");}}
- unsigned res=vrai(l,h,p,cb);if(guide)k.met(AVANT,nullptr);if(anc)k.met("Color",anc);
+ if(mesure)chrono.marque(l,1);const double t1=secondes();unsigned res=vrai(l,h,p,cb);if(mesure){chrono.fin(l,d);fluidite::carte.appel(float((secondes()-t1)*1000),moteur.cran);}if(guide)k.met(AVANT,nullptr);if(anc)k.met("Color",anc);
  if(!d&&ap&&res==1){bool x;garde(l,p,false,&r,&x);}if(casse)dis("casse","arret de securite : le volumetrique s'est coupe, l'explosion du jeu reste");return res;}
 inline void**case_eval=nullptr;
 using Proc=FARPROC(WINAPI*)(HMODULE,LPCSTR);inline Proc proc_lmb(){auto*b=(uint8_t*)GetModuleHandleW(nullptr);auto*nt=(IMAGE_NT_HEADERS*)(b+((IMAGE_DOS_HEADER*)b)->e_lfanew);auto&d=nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];if(!d.VirtualAddress)return nullptr;

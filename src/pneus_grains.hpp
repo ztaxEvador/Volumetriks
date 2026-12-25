@@ -14,15 +14,15 @@ inline bool dur(int n){return n==GOMME||n==N_BETON;} // la gomme y fume
 // (m), vitesse, part du rebond, etirement (brin), duree de vie, couleur, opacite ; et la part de lumiere que ce sol renvoie.
 struct Detail{V teinte;float suivi,demi_vie,opacite;float debit,r0,r1,elan,rebond,brin,vie;V grain;float alpha,albedo;};
 inline constexpr Detail DETAIL[NB_NATURES]={
- {{.60f,.585f,.55f},.35f,2.6f,.60f, 18,.005f,.014f,.85f,.25f,1.6f,.7f,{.020f,.020f,.022f},1,.13f},      // route : miettes de gomme, voile pale sur le beton
+ {{.60f,.585f,.55f},.35f,2.6f,.60f, 0,.005f,.014f,.85f,.25f,1.6f,.7f,{.020f,.020f,.022f},1,.13f},      // route : rien que de la fumee, voile pale sur le beton
  {{.50f,.39f,.27f},.60f,5.5f,.85f, 36,.010f,.045f,1.1f,.15f,1.f,.9f,{.15f,.10f,.060f},1,.2f},          // terre : mottes
  {{.50f,.39f,.27f},.60f,2.4f,.76f, 60,.008f,.018f,1.45f,0,2.2f,.7f,{.56f,.43f,.27f},.75f,.4f},           // sable : gerbe de grains
  {{.36f,.31f,.21f},.12f,2.6f,.55f, 56,.006f,.016f,1.3f,.05f,3.2f,1.1f,{.25f,.34f,.09f},1,.1f},       // herbe : brins et un peu de terre
  {{.50f,.48f,.44f},.45f,4.2f,.75f, 34,.012f,.036f,1.3f,.45f,1.f,1.1f,{.25f,.235f,.215f},1,.25f},        // gravier : cailloux qui rebondissent
- {{.27f,.20f,.135f},.50f,1.0f,.65f, 48,.012f,.060f,1.1f,0,1.6f,.9f,{.060f,.041f,.026f},1,.1f},         // boue : paquets lourds, presque pas de poussiere
+ {{.27f,.20f,.135f},.50f,1.0f,.65f, 48,.012f,.060f,1.1f,0,1.6f,.9f,{.125f,.088f,.056f},1,.1f},         // boue : paquets lourds, presque pas de poussiere
  {{.86f,.90f,.96f},.15f,3.2f,.85f, 44,.010f,.034f,1.05f,0,1.2f,.8f,{.80f,.84f,.90f},.9f,.75f},            // neige
  {{.78f,.82f,.86f},.00f,.75f,.42f, 52,.005f,.011f,1.f,0,3.0f,.45f,{.62f,.65f,.69f},.6f,.08f},
- {{.60f,.585f,.55f},.35f,2.6f,.55f, 18,.005f,.014f,.85f,.25f,1.6f,.7f,{.020f,.020f,.022f},1,.27f}}; // beton
+ {{.60f,.585f,.55f},.35f,2.6f,.55f, 0,.005f,.014f,.85f,.25f,1.6f,.7f,{.020f,.020f,.022f},1,.27f}}; // beton
 //        // route mouillee : embruns et gouttes
 inline constexpr int NB_GRAINS=128;
 struct Grain{V p,v;float r=0,age=0,vie=1,brin=1;int n=0,ton=0;};

@@ -12,7 +12,7 @@ namespace boom::jeu {
 // une explosion deja prise en compte : ignoree tant que le jeu la dit encore active
 struct Connue{V pos;float depuis=0;};
 // un volume : les explosions voisines partagent le meme (8 impacts au plus)
-struct Foyer{uint64_t id=0;V pos;float age=0,fin=0;int n=0;std::array<V,NB_BOMBES> impact{};std::array<float,NB_BOMBES> quand{};std::array<uint8_t,NB_BOMBES> style{};bool air=false;float taille=1;V rebond{},teinte{};float poudre=0;/* ces trois : accidents */bool eau=false;};
+struct Foyer{uint64_t id=0;V pos;float age=0,fin=0;int n=0;std::array<V,NB_BOMBES> impact{};std::array<float,NB_BOMBES> quand{};std::array<uint8_t,NB_BOMBES> style{};bool air=false;float taille=1;V rebond{},teinte{};float poudre=0,choc=0,largeur=.8f;V vitesse{};/* accidents */bool eau=false;};
 
 inline constexpr float FIN=2.f,VOISINE=7.f;
 // Garde-fous seulement : le nombre d'effets affiches depend de la memoire video libre (rendu.hpp).

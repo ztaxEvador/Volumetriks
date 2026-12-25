@@ -4,6 +4,8 @@
 #include "forme.hpp"
 #include "jeu.hpp"
 #include "accident.hpp"
+#include "forme.hpp"
+#include "pneus_grains.hpp"
 #include "soleil.hpp"
 #include "commun.hpp"
 #include "pneus.hpp"
@@ -20,7 +22,7 @@
 #include <filesystem>
 #include <fstream>
 // voiture du joueur : au volant ou non, materiau sous les roues, reponse "sur une route"
-static uint32_t creves200=0;static bool mer_=false;static float mer_z=0,heure_=.5f;static uint64_t veh_=9;static bool patine_av=false,patine_ar=false;static float sante_=1;static int creve_=-1,interdits=0;static float cap_cam=0;static boom::V tir_vers{};static bool au_volant=false,chaussee=true;static uint32_t materiau=0;static float vitesse=0;static int sondes=0,mauvais_args=0;static uint32_t os_demandes=0;static bool tire=false,sans_os=false;static const char*groupe="group_rifle";
+static uint32_t creves200=0;static bool balle_voiture=false;static bool mer_=false;static float mer_z=0,heure_=.5f;static uint64_t veh_=9;static bool patine_av=false,patine_ar=false;static float sante_=1;static int creve_=-1,interdits=0;static float cap_cam=0;static boom::V tir_vers{};static bool au_volant=false,chaussee=true;static uint32_t materiau=0;static float vitesse=0;static int sondes=0,mauvais_args=0;static uint32_t os_demandes=0;static bool tire=false,sans_os=false;static const char*groupe="group_rifle";
 namespace nat=vise::natives;using boom::souffle_portee;using boom::souffle_vitesse;
 static int lus_relief=0,hors_relief=0;static bool sans_carte=false;
 static bool waypoint=false,terrain=true;static int genre_demande=0,chutes=0,reveils=0,pg[4],loin[4];static float vmax[4];static bool avec_joueur=false,refuse=false;static int vjoueur=0,densites=0,rotations=0,hud=0;static std::vector<uint64_t> au_sol;static float densite=-1;static int explosions=0,poussees=0,echecs=0;static float z_explosion=0,z_dern=0;
@@ -77,15 +79,16 @@ static vise_status_t VISE_CALL natif(void*,uint64_t h,vise_native_ctx_v1*c){
  else if(n=="VEHICLE::IS_VEHICLE_WHEEL_DESTROYED")interdits++; // attend une adresse : figerait le vrai jeu
  else if(n=="ENTITY::_GET_WORLD_ROTATION_OF_ENTITY_BONE"){if(c->arg_count!=5||(uint32_t)c->args[3]!=0||(uint32_t)c->args[4]!=2)interdits++;int i=int(uint32_t(c->args[2]))-40;bool tourne=i>=0&&i<4&&(i<2?patine_av:patine_ar);vec(c,tourne?float(std::rand()%360-180):3.f,0,90);} // degres
  else if(n=="VEHICLE::IS_VEHICLE_IN_BURNOUT")un(patine_av||patine_ar);
- else if(n=="VEHICLE::IS_VEHICLE_TYRE_BURST"){if(c->arg_count!=4||(uint32_t)c->args[2]>7)interdits++;un(c->args[0]==veh_&&int(uint32_t(c->args[2]))==creve_||c->args[0]==200&&(creves200>>uint32_t(c->args[2])&1));}
- else if(n=="VEHICLE::_IS_VEHICLE_ANY_TYRE_BURST"){if(c->arg_count!=2)interdits++;un(c->args[0]==200&&creves200);}
+ else if(n=="VEHICLE::IS_VEHICLE_TYRE_BURST"){if(c->arg_count!=4||(uint32_t)c->args[2]>7)interdits++;un(c->args[0]==veh_&&int(uint32_t(c->args[2]))==creve_||c->args[0]==200&&(creves200>>(c->args[2]==6?0:c->args[2]==7?4:uint32_t(c->args[2]))&1));}
+ else if(n=="VEHICLE::_IS_VEHICLE_ANY_TYRE_BURST"){if(c->arg_count!=2)interdits++;un(0);} // comme le vrai jeu : non, meme avec un pneu creve par une balle
+ else if(balle_voiture&&n=="ENTITY::IS_ENTITY_A_VEHICLE")un(c->args[0]==200);
  else if(n=="VEHICLE::GET_VEHICLE_ENGINE_HEALTH"){if(c->arg_count!=2)interdits++;un(f32(c->args[0]==veh_?sante_:1.f));}
  else if(n=="ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME"){for(const char*o:{"wheel_lf","wheel_rf","wheel_lr","wheel_rr"})if((uint32_t)c->args[2]==vise::game::joaat32(o))os_demandes++;un(sans_os&&c->args[0]==arme_id?uint64_t(uint32_t(-1)):4);}
  else if(n=="ENTITY::GET_ENTITY_FORWARD_VECTOR")vec(c,0,1,0);
  else if(n=="ENTITY::GET_ENTITY_SPEED_VECTOR")vec(c,0,c->args[0]==9?vitesse:0,0);
  else if(n=="VEHICLE::IS_VEHICLE_ON_ALL_WHEELS")un(1);
  else if(h==nat::SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE){if(c->arg_count!=8)mauvais_args++;un(77);float v[6];for(int i=0;i<2;i++){uint32_t u=(uint32_t)c->args[i*2];memcpy(v+i*3,&u,4);u=(uint32_t)(c->args[i*2]>>32);memcpy(v+i*3+1,&u,4);u=(uint32_t)c->args[i*2+1];memcpy(v+i*3+2,&u,4);}memcpy(sonde_v,v,24);boom::V d{v[3]-v[0],v[4]-v[1],v[5]-v[2]};if(boom::len(d)>100)tir_vers=d*(1/boom::len(d));}
- else if(h==nat::SHAPETEST::GET_SHAPE_TEST_RESULT_INCLUDING_MATERIAL){sondes++;if(c->arg_count!=6||c->args[0]!=77)mauvais_args++;*(int32_t*)(uintptr_t)c->args[1]=materiau!=0;{float*p=(float*)(uintptr_t)c->args[2];p[0]=1508;p[1]=-780;p[2]=42;p=(float*)(uintptr_t)c->args[3];p[0]=0;p[1]=-1;p[2]=0;}*(uint32_t*)(uintptr_t)c->args[4]=materiau;un(2);}
+ else if(h==nat::SHAPETEST::GET_SHAPE_TEST_RESULT_INCLUDING_MATERIAL){sondes++;if(c->arg_count!=6||c->args[0]!=77)mauvais_args++;*(int32_t*)(uintptr_t)c->args[1]=materiau!=0;{float*p=(float*)(uintptr_t)c->args[2];p[0]=1508;p[1]=-780;p[2]=42;p=(float*)(uintptr_t)c->args[3];p[0]=0;p[1]=-1;p[2]=0;}*(uint32_t*)(uintptr_t)c->args[4]=materiau;if(balle_voiture){auto*q=(uint64_t*)(uintptr_t)c->args[5];q[0]=200;q[1]=1;}un(2);}
  else if(mer_&&h==nat::SHAPETEST::GET_SHAPE_TEST_RESULT){*(int32_t*)(uintptr_t)c->args[1]=0;un(2);}
  else if(sol_plat&&h==nat::SHAPETEST::GET_SHAPE_TEST_RESULT){*(int32_t*)(uintptr_t)c->args[1]=1;float*p=(float*)(uintptr_t)c->args[2];p[0]=sonde_v[0];p[1]=sonde_v[1];p[2]=42;p=(float*)(uintptr_t)c->args[3];p[0]=p[1]=0;p[2]=1;un(2);}
  else if(h==nat::PATH::IS_POINT_ON_ROAD){if(c->arg_count!=4||c->args[2]!=9)mauvais_args++;un(chaussee);}
@@ -253,8 +256,8 @@ int main(int ac,char**av){
    tout.clear();veh_=20;patine_ar=false;avance(1);verifie(!dit("roues motrices"),"modele deja vu : ses roues motrices sont retenues");verifie(!interdits,"roues : le jeu recoit exactement les valeurs attendues");patine_av=false;veh_=9;au_volant=false;avance(22);tout.clear();}
   // pneus qui eclatent
   {bool av=avec_joueur;avec_joueur=true;tout.clear();interdits=0;auto nb=[]{int n=0;size_t i=0;while((i=tout.find("pneu eclate :",i))!=std::string::npos){n++;i++;}return n;};
-   avance(4);verifie(nb()==0,"pneus intacts : rien");creves200=2;avance(2);verifie(nb()==1&&dit("roue 1"),"pneu creve : un eclatement, une seule fois");creves200=2|16;avance(2);verifie(nb()==2&&dit("roue 4"),"deuxieme pneu : un autre eclatement");
-   creves200=0;avance(2);creves200=2;avance(2);verifie(nb()==3,"pneu change puis creve : de nouveau");verifie(!interdits,"pneus : le jeu recoit les valeurs attendues");
+   avance(4);verifie(nb()==0,"pneus intacts : rien");creves200=2;avance(2);verifie(nb()==1&&dit("roue 1"),"pneu creve : un eclatement, une seule fois");creves200=2|17;avance(2);verifie(nb()==3&&dit("roue 4")&&dit("roue 0")&&!dit("roue 6"),"deux autres pneus : un eclatement chacun, pas de doublon");
+   creves200=0;avance(2);creves200=2;avance(2);verifie(nb()==4,"pneu change puis creve : de nouveau");verifie(!interdits,"pneus : le jeu recoit les valeurs attendues");
    avec_joueur=false;avance(20);tout.clear();avec_joueur=true;avance(4);verifie(nb()==0,"voiture deja crevee quand on arrive : rien");creves200=0;avance(2);avec_joueur=av;}
   // explosions dans l'eau
   {bool av=avec_joueur;avec_joueur=false;tout.clear();interdits=0;actives.clear();avance(35);tout.clear();mer_=true;mer_z=32;
@@ -272,6 +275,15 @@ int main(int ac,char**av){
    chercher();verifie(etat==3&&!lire(),"autre programme : rien n'est lu");
    if(auto*im=getenv("IMAGE_JEU")){HMODULE h=LoadLibraryExA(im,nullptr,DONT_RESOLVE_DLL_REFERENCES);DWORD anc;float*v=(float*)((uint8_t*)h+LUMIERE);verifie(h&&VirtualProtect(v,16,PAGE_READWRITE,&anc),"image du jeu chargee");
     double t0=double(GetTickCount64());chercher();v[0]=.6f;v[1]=0;v[2]=.8f;auto d=lire();verifie(etat==2&&d&&std::abs(d->x-.6f)<1e-5f&&std::abs(d->z-.8f)<1e-5f,"direction lue dans la vraie image du jeu");printf("  recherche : %.0f ms\n",double(GetTickCount64())-t0);FreeLibrary(h);}}
+  // ce que montrent les accidents et les pneus : ni boule de feu, ni particule noire
+  {using namespace boom;Reglages g;auto formes=[&](float force,float age){Tir t;t.id=5;t.n=1;t.style[0]=ACCIDENT;t.sens[0]={0,-1,0};t.sens[1]={};t.force[0]=force;t.force[1]=.8f;t.echelle=.12f;t.duree=7;t.age=age;t.dir={};static Formes F;F=Formes{};former(F,0,t,g);return F;};
+   auto compte=[](const Formes&F,auto q){int n=0;for(int i=0;i<F.ne;i++)n+=q(F.e[i]);return n;};auto feu=[](const Etincelle&e){return e.chaud>0;};auto noir=[](const Etincelle&e){return e.chaud==0;};
+   auto petit=formes(4.5f,.12f),gros=formes(14,.12f),apres=formes(14,3),fini=formes(14,7.1f);
+   verifie(!compte(petit,feu)&&petit.ne>5,"petit accrochage : du verre, aucune etincelle");verifie(compte(gros,feu)>8&&gros.ne>50,"gros choc : etincelles et beaucoup de debris");
+   verifie(!compte(petit,noir)&&!compte(gros,noir),"accident : aucune particule noire");verifie(gros.n[0].lueur==0&&gros.n[0].coup==0&&gros.n[0].poussiere==0&&gros.n[0].anneau==0,"accident : ni eclair, ni boule, ni anneau");
+   bool sol=true;for(int i=0;i<apres.ne;i++)sol&=apres.e[i].p.z>=0&&apres.e[i].p.z<.03f;verifie(apres.ne>30&&!compte(apres,feu)&&sol,"trois secondes plus tard : le verre est par terre");verifie(fini.ne==0,"puis il disparait");
+   Tir p;p.touche=p.pneu=true;p.n=1;p.force[0]=1;p.age=.1f;p.type=TIR;Formes F;eclats(F,p);verifie(F.ne==0,"pneu qui eclate : aucun morceau noir");
+   using namespace boom::pneus;Grains gr;for(int k=0;k<60;k++)for(int r=0;r<4;r++){gr.lancer(1/60.f,r,{},{0,1,0},{1,0,0},{0,9,0},GOMME,1,1);gr.lancer(1/60.f,r,{},{0,1,0},{1,0,0},{0,9,0},N_BETON,1,1);}verifie(gr.g.empty(),"derapage sur la route ou le beton : aucune miette noire");}
   // accidents : la detection seule, a 30 puis 60 images par seconde
   {using namespace boom;using namespace boom::accident;for(float ips:{30.f,60.f}){float dt=1/ips;auto jouer=[&](auto vit,float duree,bool excuse=false,float saut=0){Detecteur d;std::vector<Choc> r;V p{100,200,5};float t=0;for(;t<duree;t+=dt){V v=vit(t);p=p+v*dt;if(saut>0&&t>1&&t<1+dt)p.x+=saut;if(auto k=d.voir(dt,{p,{1,0,0},{0,1,0},.9f,2.2f},v,excuse))r.push_back(*k);}return r;};
     auto mur=jouer([](float t){return V{0,t<1?20.f:t<1.07f?20-(t-1)*310:-1.7f,0};},3);verifie(mur.size()==1&&mur[0].cote==1&&mur[0].force>19&&mur[0].force<24&&mur[0].sens.y<-.99f,"mur de face a 72 km/h : un seul choc, devant");
@@ -299,13 +311,15 @@ int main(int ac,char**av){
    voler(3,0);verifie(dit("aile mesuree sur le modele")&&dit("bord d'attaque 0.")&&dit("hauteur 0.3 a 0.3"),"avion : l'aile est mesuree sur le modele");voler(8,0);verifie(dit("condensation 0 %"),"avion en palier : pas de condensation");
    tout.clear();voler(1.5f,.42f);voler(9,0);verifie(dit("condensation 100 %")||dit("condensation 9"),"avion cabre : condensation");verifie(!dit("accident :"),"avion en virage serre : pas un accident");tout.clear();av_v=30;voler(10,.42f);verifie(!dit("condensation 1"),"avion lent : pas de condensation");av_v=130;au_volant=false;avance(3);tout.clear();MODELE=913;au_volant=true;voler(12,.42f);verifie(dit("pas un avion de chasse")&&!dit("condensation 1")&&!dit("condensation 9"),"avion civil : pas de condensation");au_volant=false;avion_=false;avance(3);}
   // tirs
-  tout.clear();effaces=0;materiau=joaat("concrete");tire=true;avance(1);tire=false;verifie(dit("arme : canon gun_muzzle")&&dit("famille group_rifle"),"arme reconnue");verifie(dit("premier tir : canon a"),"tir repere");verifie(effaces>10,"particules du tir retirees");
+  tout.clear();effaces=0;materiau=joaat("concrete");tire=true;avance(1);tire=false;verifie(dit("arme : canon gun_muzzle")&&dit("famille group_rifle"),"arme reconnue");verifie(dit("premier tir : canon a"),"tir repere");
+ verifie(effaces>10,"particules du tir retirees");
   {bool droit=true;for(float a:{0.f,1.5708f,3.1416f,-2.f}){cap_cam=a;avance(1);tir_vers={};tire=true;avance(.3f);tire=false;droit&=boom::len(tir_vers-boom::V{-std::sin(a)*.9962f,std::cos(a)*.9962f,-.0872f})<.01f;}cap_cam=0;verifie(droit,"tir : la balle suit la visee dans toutes les directions, vers le sol aussi");}
   verifie(dit("impact : balle non confirmee"),"impact : une balle non confirmee par le jeu est notee");
   {arme_id=0;avance(12);verifie(echelle_impact==1,"arme rangee : les impacts du jeu gardent leur taille");arme_id=21;avance(.04f);verifie(echelle_impact<.02f,"nouvelle arme en main, sans viser : la bouffee du jeu est deja reduite");
    avance(30);verifie(echelle_impact<.02f,"arme gardee en main sans tirer : elle le reste");arme_id=0;avance(.5f);verifie(echelle_impact<.02f,"pendant l'echange d'arme : toujours reduite");arme_id=22;avance(.04f);verifie(echelle_impact<.02f,"arme suivante : reduite avant la premiere balle");
    vise_=true;avance(.1f);verifie(echelle_impact<.02f,"en joue : la bouffee du jeu est reduite avant le tir");mauvais_args=0;impact_reel={1508,-780,42};effaces=0;
    tire=true;avance(.1f);tire=false;avance(.4f);verifie(!mauvais_args,"impact : le jeu recoit le bon nombre de valeurs");vise_=false;impact_reel={};arme_id=0;avance(12);verifie(echelle_impact==1,"apres le tir : taille des impacts rendue au jeu");arme_id=11;}
+  {avance(4);tout.clear();balle_voiture=true;tire=true;avance(.05f);creves200=2;avance(.08f);tire=false;verifie(dit("pneu eclate : roue 1")&&dit("sous une balle"),"balle dans un pneu : eclatement en moins d'un dixieme de seconde");balle_voiture=false;creves200=0;avance(2);}
   {avance(8);tout.clear();arme_id=12;sans_os=true;tire=true;avance(.5f);tire=false;verifie(dit("0.80 x 0.04 x 0.20 m, canon calcule d'apres le modele"),"arme sans os : dimensions du modele utilisees");verifie(au_canon>0,"arme sans os : fumee au bout du canon, au centimetre");
    avance(8);arme_id=13;groupe="group_thrown";tout.clear();effaces=0;tire=true;avance(.5f);tire=false;verifie(dit("famille group_thrown")&&effaces==0,"grenade : pas de fumee de canon");arme_id=11;sans_os=false;groupe="group_rifle";}
   avance(3);effaces=0;avance(1);verifie(effaces==0,"apres le tir : plus rien n'est retire");

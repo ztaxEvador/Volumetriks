@@ -15,9 +15,9 @@ namespace boom::pneus {
 using Microsoft::WRL::ComPtr;
 struct F4{float x=0,y=0,z=0,w=0;F4()=default;F4(float a,float b,float c,float d):x(a),y(b),z(c),w(d){}F4(V v,float d=0):x(v.x),y(v.y),z(v.z),w(d){}};
 struct Matiere{ // memes noms que dans la version Cyberpunk
- float EmissionRate=1.9f,SourceWidth=.85f,SourceLength=.85f,MaturationSeconds=.6f,MovingEmission=1.25f,SourcePulse=.18f,WheelSwirl=1.4f,WheelRadius=.38f,
- WheelSwirlWidth=.3f,WheelWake=1,Buoyancy=1.1f,HeatLifetime=2,UpperStart=.8f,UpperTransition=1.6f,UpperLift=.4f,LowerTurbulence=.55f,
- UpperTurbulence=1.35f,TurbulenceScale=1,MotionSpeed=1,Vorticity=1,LowerHalfLife=4.2f,UpperHalfLife=1.6f,AirDrag=1,WindX=0,
+ float EmissionRate=2.5f,SourceWidth=.85f,SourceLength=.85f,MaturationSeconds=.40f,MovingEmission=1.25f,SourcePulse=.18f,WheelSwirl=1.4f,WheelRadius=.38f,
+ WheelSwirlWidth=.3f,WheelWake=1,Buoyancy=1.1f,HeatLifetime=2,UpperStart=.8f,UpperTransition=1.6f,UpperLift=.4f,LowerTurbulence=.85f,
+ UpperTurbulence=1.35f,TurbulenceScale=1,MotionSpeed=1,Vorticity=1,LowerHalfLife=4.8f,UpperHalfLife=1.6f,AirDrag=1,WindX=0,
  WindY=0,TrafficStrength=1,SmokeOpacity=1.25f,SmokeBrightness=1,ShadowStrength=1.2f,BillowContrast=1,UpperErosion=.06f,DetailScale=1.05f,
  DetailStrength=1,FarStepScale=1,RenderDistance=80,FineRaySteps=100;};
 struct alignas(16) Const{

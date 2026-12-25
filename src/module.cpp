@@ -42,7 +42,7 @@ struct Plume{std::mutex m;std::condition_variable cv;std::deque<std::string> fil
  void demarrer(){fin=false;ouverte=true;fil=std::thread([this]{std::unique_lock g(m);for(;;){cv.wait(g,[&]{return fin||!file.empty();});std::deque<std::string> l;l.swap(file);bool f=fin;g.unlock();if(!l.empty())ecrire(l);if(f)return;g.lock();}});}
  void arreter(){{std::lock_guard g(m);fin=true;ouverte=false;}cv.notify_all();if(fil.joinable())fil.join();}
  void ajouter(std::string x){std::lock_guard g(m);if(ouverte){file.push_back(std::move(x));cv.notify_one();}else{std::deque<std::string> l{std::move(x)};ecrire(l);}}} plume;
-void journal(const char*f,...){char b[600];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);
+void journal(const char*f,...){char b[1000];va_list a;va_start(a,f);vsnprintf(b,sizeof b,f,a);va_end(a);
  SYSTEMTIME t;GetLocalTime(&t);char h[32];snprintf(h,32,"%02d:%02d:%02d ",t.wHour,t.wMinute,t.wSecond);plume.ajouter(std::string(h)+b+"\n");
  if(hote)hote.log(VISE_LOG_INFO,std::string("[volumetriks] ")+b);}
 }
@@ -417,7 +417,7 @@ void accident(float dt,const Obstacle&m,const Gabarit&g,float sol,bool moteur_de
  if(moteur_devant||g.hi.y>1.5f)radiateur.choc(*k,moteur_devant);
  // sur la terre, le choc souleve la terre ; sur la route, de la poudre grise et peu de poussiere
  int r=k->cote>=0?0:2;float terre=std::clamp(std::max(sols_roues[r].terre,sols_roues[r+1].terre),0.f,1.f);V t=V{.35f,.345f,.34f}*(1-terre*.6f)+V{.27f,.21f,.15f}*(terre*.6f);
- V p=k->ou;p.z=sol;float taille=std::clamp(.20f+.022f*k->force,.26f,.72f)*conf.CrashAmount;jeu::ajouter(foyers,p,9,jeu::NB_FOYERS,0,prochain,ACCIDENT,false,taille);auto&f=foyers.back();f.rebond=k->sens;f.poudre=terre;f.teinte=t;fumee_pneus_fin=std::max(fumee_pneus_fin,horloge+20);
+ V p=k->ou;p.z=sol;float taille=std::clamp(.20f+.010f*k->force,.24f,.36f)*conf.CrashAmount/conf.GameScale*.4f;jeu::ajouter(foyers,p,16,jeu::NB_FOYERS,0,prochain,ACCIDENT,false,taille);auto&f=foyers.back();f.fin=7;f.rebond=k->sens;f.choc=k->force*std::sqrt(conf.CrashAmount);f.vitesse=m.vitesse;f.largeur=k->cote?std::clamp(m.demiLarg*.85f,.25f,1.1f):std::clamp(m.demiLong*.35f,.3f,.9f);f.poudre=terre;f.teinte=t;fumee_pneus_fin=std::max(fumee_pneus_fin,horloge+20);
  static int dits=0;if(dits++<60)journal("accident : %.0f km/h perdus, touche %s, sol %s, radiateur %.0f %%",k->force*3.6f,k->cote>0?"devant":k->cote<0?"derriere":"sur le flanc",sols_roues[r].nom,radiateur.debit()*100);}
 // ---- moteur abime : d'ou sort la fumee, et combien
 int os_moteur=-1;const char*nom_moteur="";float t_moteur=0,t_capot=0,sante_dite=9,mort_depuis=-1;std::optional<float> haut_capot;boom::pneus::Panne en_panne;
@@ -550,19 +550,20 @@ void capots(float){static std::vector<Proche> file;static size_t rang=0;static u
   p.z+=.35f;float sante=std::clamp(sante_moteur(e),0.f,1.f),taille=.26f+.12f*(1-sante); // plus le moteur est abime, plus ca crache
   jeu::ajouter(foyers,p,10,jeu::NB_FOYERS,0,prochain,CAPOT,true,taille);journal("capot arrache en (%.1f, %.1f, %.1f) : jet de vapeur, moteur a %.0f %%",p.x,p.y,p.z,sante*100);}}
 
-// ---- pneu qui eclate : la aussi, le jeu ne previent pas. Une question par voiture ("un pneu creve ?"), le detail des roues
-// seulement si oui. La voiture sur laquelle on tire et celle du joueur sont regardees a chaque image, les autres a tour de role.
+// ---- pneu qui eclate : la aussi, le jeu ne previent pas. On demande l'etat de chaque roue : _IS_VEHICLE_ANY_TYRE_BURST,
+// malgre son nom, lit autre chose que la vie du pneu et repond non apres une balle. La voiture sur laquelle on tire et celle du joueur sont regardees a chaque image, les autres a tour de role.
 bool pneu_creve(const Proche&q,const std::optional<V>&balle_ici){struct Etat{uint32_t roues=0;float vu=0;};static std::map<std::pair<uint64_t,uint64_t>,Etat> etats;static float menage=0;
  if(horloge>menage){menage=horloge+3;std::erase_if(etats,[](auto&e){return horloge-e.second.vu>8;});}
- Ent e=q.e;uint32_t r=0;if(appel<bool>("VEHICLE::_IS_VEHICLE_ANY_TYRE_BURST",e).value_or(false))for(int k=0;k<8;k++)if(appel<bool>("VEHICLE::IS_VEHICLE_TYRE_BURST",e,int32_t(k),false).value_or(false))r|=1u<<k;
+ Ent e=q.e;uint32_t r=0;for(int k=0;k<6;k++)if( // 6 et 7 redisent 0 et 4
+  appel<bool>("VEHICLE::IS_VEHICLE_TYRE_BURST",e,int32_t(k),false).value_or(false))r|=1u<<k;
  auto[i,neuf]=etats.try_emplace({e.lo,e.hi});uint32_t avant=neuf?0:i->second.roues;i->second={r,horloge};uint32_t creves_=r&~avant;if(!creves_||neuf&&!balle_ici)return false; // deja crevee quand on l'a vue : rien
  auto c=place(e);auto a=appel<vise::Vec3>("ENTITY::GET_ENTITY_FORWARD_VECTOR",e);if(!c||!a||!bon(vv(*a))||noye(e,*c))return false;
  for(auto&f:foyers)if(detonation(f.style[0])&&f.age<2.5f&&len(f.pos-*c)<10)return false;for(auto&f:frappes)if(f.sautee&&f.age<(f.type==NUCLEAIRE?30:4)&&len(f.pos-*c)<(f.type==NUCLEAIRE?6000:110))return false; // une explosion couvre tout
  V av=vv(*a);av.z=0;float l=len(av);if(l<.2f)return false;av=av*(1/l);const V dr{av.y,-av.x,0};auto&g=gabarit(appel<uint64_t>("ENTITY::GET_ENTITY_MODEL",e).value_or(0));bool fait=false;
- static constexpr const char*OS[8]={"wheel_lf","wheel_rf","wheel_lm1","wheel_rm1","wheel_lr","wheel_rr","wheel_lf","wheel_lr"}; // 6 et 7 : deux-roues
- for(int k=0;k<8;k++){if(!(creves_>>k&1))continue;std::optional<V> p;int b=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",e,int32_t(vise::game::joaat32(OS[k]))).value_or(-1);
+ static constexpr const char*OS[6]={"wheel_lf","wheel_rf","wheel_lm1","wheel_rm1","wheel_lr","wheel_rr"};
+ for(int k=0;k<6;k++){if(!(creves_>>k&1))continue;std::optional<V> p;int b=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",e,int32_t(vise::game::joaat32(OS[k]))).value_or(-1);
   if(b>=0)if(auto w=appel<vise::Vec3>("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE",e,b);w&&bon(vv(*w))&&len(vv(*w)-*c)<12)p=vv(*w);
-  if(!p)p=*c+dr*((k&1&&k<6?1.f:-1.f)*g.hi.x*.85f)+av*(k<2||k==6?g.hi.y*.62f:k<4?0.f:g.lo.y*.62f)+V{0,0,g.lo.z+.33f};
+  if(!p)p=*c+dr*((k&1?1.f:-1.f)*g.hi.x*.85f)+av*(k<2?g.hi.y*.62f:k<4?0.f:g.lo.y*.62f)+V{0,0,g.lo.z+.33f};
   if(neuf&&len(*p-*balle_ici)>.9f)continue; // premiere fois qu'on voit cette voiture : seulement la roue que la balle vient de toucher
   float cote=dot(*p-*c,dr);V dehors=dr*(cote<0?-1.f:1.f);if(std::abs(cote)<.25f&&balle_ici&&dot(*balle_ici-*p,dr)*(cote<0?-1:1)<0)dehors=dehors*-1; // moto : du cote de la balle
   auto s=balle(*p+dehors*.35f,*p+dehors*.35f-V{0,0,1.3f},e);float sol=s?s->pos.z:p->z-.35f,rayon=std::clamp(p->z-sol,.22f,.62f);if(s&&p->z-s->pos.z>.9f)sol=p->z-1.2f; // roue en l'air
@@ -572,12 +573,13 @@ bool pneu_creve(const Proche&q,const std::optional<V>&balle_ici){struct Etat{uin
   static int dits=0;if(dits++<60)journal("pneu eclate : roue %d (%s), rayon %.2f m, a %.1f m%s",k,b>=0?OS[k]:"place estimee",rayon,joueur()?len(*joueur()-*p):0.f,balle_ici?", sous une balle":"");}
  return fait;}
 void eclatements(){static std::vector<Proche> file;static size_t rang=0;static uint32_t vu=0;static Touche visee;static float visee_fin=-1;
- if(voiture_touchee){visee=*voiture_touchee;visee_fin=horloge+.5f;voiture_touchee.reset();}
+ if(voiture_touchee){visee=*voiture_touchee;visee_fin=horloge+.5f;voiture_touchee.reset();
+  static int dits=0;if(dits++<6){std::string l;for(int k=0;k<6;k++)if(appel<bool>("VEHICLE::IS_VEHICLE_TYRE_BURST",visee.entite,int32_t(k),false).value_or(false))l+=" "+std::to_string(k);journal("balle sur une voiture : pneus creves%s",l.empty()?" aucun":l.c_str());}}
  if(conf.TireBurst<.5f||conf.TireSmoke<.5f||conf.Volumetrics<.5f)return;
  if(horloge<visee_fin&&appel<bool>("ENTITY::DOES_ENTITY_EXIST",visee.entite).value_or(false))pneu_creve({visee.entite,2},visee.pos);
  if(en_voiture&&vehicule.valid())pneu_creve({vehicule,2},{});
  if(rang>=file.size()){if(vu==autour.numero)return;vu=autour.numero;rang=0;file.clear();for(auto&q:autour.liste)if(q.genre==2&&len(q.pos-autour.centre)<70)file.push_back(q);}
- for(int k=0;k<5&&rang<file.size();k++,rang++)if(appel<bool>("ENTITY::DOES_ENTITY_EXIST",file[rang].e).value_or(false))pneu_creve(file[rang],{});}
+ for(int k=0;k<4&&rang<file.size();k++,rang++)if(appel<bool>("ENTITY::DOES_ENTITY_EXIST",file[rang].e).value_or(false))pneu_creve(file[rang],{});}
 
 void effacer_feux(){if(!(conf.RemoveFireFx>1.5f||(conf.RemoveFireFx>.5f&&conf.Volumetrics>.5f&&boom::dlss::pret)))return;
  for(auto&b:brasiers)for(auto&f:b.flammes)fais("GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE",v3(f.pos),3.5f);}
@@ -817,7 +819,7 @@ void image_jeu(float dt){
  if(conf.Volumetrics>.5f)for(auto&f:frappes)if(f.sautee){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=f.type;t.kt=f.kt;t.relief=f.relief;
   if(f.type==FRAPPE){t.n=f.nb;t.impact=f.impact;t.quand=f.quand;t.style=f.style;t.eau=f.eau;t.echelle=conf.StrikeScale;V d=f.axe*.7f+V{0,0,-.714f};t.dir=d*(1/len(d));}tirs.push_back(t);}
  for(auto&n:fusils.nuages)tirs.push_back(boom::armes::tir_de(n));
- if(conf.Volumetrics>.5f)for(auto&f:foyers){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=FRAPPE;t.n=f.n;t.impact=f.impact;t.quand=f.quand;t.style=f.style;t.dir={};t.air=f.air;t.echelle=conf.GameScale*f.taille;t.duree=f.fin;t.sens[0]=f.rebond;t.feu[0]=f.poudre;t.teinte=f.teinte;t.eau=f.eau;tirs.push_back(t);}
+ if(conf.Volumetrics>.5f)for(auto&f:foyers){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=FRAPPE;t.n=f.n;t.impact=f.impact;t.quand=f.quand;t.style=f.style;t.dir={};t.air=f.air;t.echelle=conf.GameScale*f.taille;t.duree=f.fin;t.sens[0]=f.rebond;t.feu[0]=f.poudre;if(f.style[0]==ACCIDENT){t.sens[1]=f.vitesse;t.force[0]=f.choc;t.force[1]=f.largeur;}t.teinte=f.teinte;t.eau=f.eau;tirs.push_back(t);}
  if(conf.Volumetrics>.5f)for(auto&b:brasiers){Tir t;t.id=b.id;t.pos=b.centre;t.age=b.age;t.type=BRASIER;t.dir={};t.echelle=conf.FireScale;t.duree=b.fin;
   for(auto&f:b.flammes){t.impact[t.n]=f.pos;t.quand[t.n]=f.depuis;t.n++;}tirs.push_back(t);}
  if(conf.Volumetrics>.5f)for(auto&f:flaques){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=BRASIER;t.flaque=true;t.dir={};t.echelle=f.taille;t.duree=f.fin;t.n=f.n;t.impact=f.point;t.quand=f.quand;tirs.push_back(t);}
@@ -841,10 +843,10 @@ void VISE_CALL dessin_hud(void*,const vise_draw_api_v1*d){if(!d||!d->draw_rect)r
 }
 BOOL WINAPI DllMain(HMODULE h,DWORD r,LPVOID){if(r==DLL_PROCESS_ATTACH){moi_dll=h;DisableThreadLibraryCalls(h);}return TRUE;}
 VISE_PLUGIN_ENTRY(const vise_host_api_v1*host,vise_plugin_info_v1*info){
- vise::Host a(host);if(auto s=a.check();s!=VISE_OK)return s;if(hote)return VISE_ERR_ALREADY_REGISTERED;if(auto s=vise::fill_info(info,"volumetriks","5.13.0","volumetriks");s!=VISE_OK)return s;
+ vise::Host a(host);if(auto s=a.check();s!=VISE_OK)return s;if(hote)return VISE_ERR_ALREADY_REGISTERED;if(auto s=vise::fill_info(info,"volumetriks","6.0.0","volumetriks");s!=VISE_OK)return s;
  wchar_t b[1024];GetModuleFileNameW(moi_dll,b,1024);dossier=std::filesystem::path(b).parent_path();hote=a;graine^=uint32_t(GetTickCount64())*2654435761u;if(!graine)graine=1;
  if(auto s=a.register_tick(tick,nullptr,&h_tick);s!=VISE_OK){hote=vise::Host(nullptr);return s;}
- boom::dlss::plume.demarrer();journal("Volumetriks 5.13 charge");lire_options();lire_conf();
+ boom::dlss::plume.demarrer();journal("Volumetriks 6.0 charge");lire_options();lire_conf();
  carnet.remplir();carnet.lire(dossier/L"volumetriks_sols.txt");
  h_touche={};if(a.has_keyboard()&&a.register_key(sur_touche,nullptr,&h_touche)!=VISE_OK)h_touche={};
  h_hud={};if(a.has_overlay_draw()&&a.register_hud(dessin_hud,nullptr,&h_hud)!=VISE_OK)h_hud={};
