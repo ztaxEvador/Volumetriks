@@ -45,7 +45,11 @@ Compilation, mesures et détails : [notes de développement](docs/DEVELOPPEMENT.
 
 ## Crédits
 
-- **[robin00795](https://github.com/robin00795)** : la fumée de pneus, le branchement au DLSS et une partie du moteur viennent de **[gta6-volumetric-drift-smoke](https://github.com/robin00795/gta6-volumetric-drift-smoke)**, avec son accord. Merci !
-- **[MinHook](https://github.com/TsudaKageyu/minhook)**, de Tsuda Kageyu ([licence BSD](src/minhook/LICENSE.txt)), et **VISE**.
+- [gta6-volumetric-drift-smoke](https://github.com/robin00795/gta6-volumetric-drift-smoke)
+- Volumetric Drift Smoke (Cyberpunk 2077)
+- [MinHook](https://github.com/TsudaKageyu/minhook)
+- VISE
+
+---
 
 Aucune licence n'est accordée pour l'instant : demandez avant de réutiliser ce code. Projet de fan, sans lien avec Rockstar Games ou Take-Two.
