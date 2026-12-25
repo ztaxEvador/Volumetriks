@@ -2,7 +2,7 @@
 
 **Volumetric explosions, fire and smoke for GTA VI on PC, with an air strike and a true-to-scale nuclear bomb.**
 
-This mod was created with AI (Claude, by Anthropic).
+This mod was created with AI
 
 [Français](README.md) · English
 
