@@ -323,7 +323,7 @@ La montée se fait en temps réel : environ 3,5 km au bout de 30 s et la hauteur
 - **Nettoyage** : veille après 20 s, textures libérées 32 images plus tard, coupure de sécurité sur exception.
 - **Fonctions du jeu** : `PLAYER_PED_ID`, `GET_ENTITY_*`, `ITEMSETS::*`, `GET_MODEL_DIMENSIONS`, `GET_FINAL_RENDERED_CAM_COORD`, surcharge des particules de pneus.
 
-**Licence** : le dépôt n'en contient aucune pour son code (seul MinHook a la sienne). Volumetriks reprend ce code et le publie sous licence MIT avec l'accord de son auteur (voir [NOTICE.md](../NOTICE.md)).
+**Licence** : le dépôt n'en contient aucune pour son code (seul MinHook a la sienne). Volumetriks reprend ce code et le publie sous licence MIT avec l'accord de son auteur. MinHook garde sa licence BSD, et les dessins du menu ne sont pas sous licence MIT.
 
 ## 2. Repris / adapté / nouveau
 
