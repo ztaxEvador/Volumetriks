@@ -22,7 +22,7 @@ cbuffer C:register(b0){
  float4 Flux;               // vent relatif, pas de temps
  float4 Tour;               // rotation de l'avion ramenee a la vitesse du vent simule ; w : remise a zero
  float4 Derive;             // chemin de l'air depuis le debut de la vapeur ; w : chemin de l'avant-derniere image
- float4 PA[NPT],PB[NPT],PF[NPT]; // trainees gauche et droite ; PF : age, force
+ float4 PA[NPT],PB[NPT],PF[NPT],Sol,Teinte; // trainees gauche et droite ; PF : age, force
 };
 Texture2D<float4> SScene:register(t0);Texture2D<float> SProf:register(t1);Texture3D<float2> SBruit:register(t2);Texture2D<float> SLum:register(t3);Texture2D<float> SCal:register(t4);Texture3D<float4> SVel:register(t5),SRot:register(t6);Texture3D<float> SDiv:register(t7),SPres:register(t8),SLis:register(t9);
 RWTexture2D<float4> U0:register(u0);RWTexture2D<float> UL:register(u1);RWTexture3D<float2> UB:register(u2);RWTexture3D<float4> UV:register(u3);RWTexture3D<float> UF:register(u4);
@@ -119,7 +119,7 @@ float4 Vapeur(float2 uv,float2 px){if(any(px<Cadre.xy)||any(px>Cadre.zw))return 
   float3 lo=Grille.xyz,hi=Grille.xyz+Grille.w*float3(N);
   d+=1e-5*(1-2*step(d,0));float3 a=(lo-o)/d,b=(hi-o)/d,m=min(a,b),M=max(a,b);float t0=max(max(m.x,m.y),max(m.z,.3)),t1=min(min(M.x,M.y),min(M.z,zs));
   if(t1>t0){float L=length(d);int n=int(clamp((t1-t0)*L/.16,12,72));float pas=(t1-t0)/n,g=frac(52.9829189*frac(dot(floor(px)+5.588238*K.z,float2(.06711056,.00583715))));
-   float3 sol=float3(dot(float3(-.42,-.32,.85),R.xyz),dot(float3(-.42,-.32,.85),A.xyz),dot(float3(-.42,-.32,.85),U.xyz));
+   float3 sol=float3(dot(Sol.xyz,R.xyz),dot(Sol.xyz,A.xyz),dot(Sol.xyz,U.xyz));
    [loop]for(int i=0;i<n&&tr>.03;i++){float t=t0+(i+g)*pas;float3 p=o+d*t;float e=Nappe(p,true);if(e<.004)continue;
     float om=Nappe(p+sol*.3,false)+Nappe(p+sol*.8,false);float ab=1-exp(-e*1.9*U.w*pas*L);li+=tr*ab*(.62+.50*exp(-om*1.1));tr*=1-ab;}}}
  // trainees : la plus dense des portions croisees par le rayon, sans pas a pas
@@ -131,6 +131,6 @@ float4 Vapeur(float2 uv,float2 px){if(any(px<Cadre.xy)||any(px>Cadre.zw))return 
    float3 w=c+CamW.xyz;float n=SBruit.SampleLevel(W,w/8,0).x;
    mx=max(mx,lerp(f0.y,f1.y,u)*exp(-q)*r/re*pow(saturate(1-age/1.7),1.4)*lerp(1,saturate(-.35+2.2*n),saturate(age*3))*smoothstep(0,.02,age+.006));}}
  if(mx>0){float ab=1-exp(-mx*1.25*U.w);li+=tr*ab*.98;tr*=1-ab;}
- return float4(float3(1,.995,.985)*li*lum,1-tr);}
+ return float4(Teinte.rgb*li*lum,1-tr);}
 [numthreads(8,8,1)]void Compose(uint3 id:SV_DispatchThreadID){if(any(float2(id.xy)>=Dim.xy))return;float4 s=SScene.Load(int3(id.xy,0));float2 p=float2(id.xy)+.5;float4 v=Vapeur(p/Dim.xy,p);U0[id.xy]=float4(s.rgb*(1-v.a)+v.rgb,s.a);}
 [numthreads(8,8,1)]void ComposeOut(uint3 id:SV_DispatchThreadID){uint w,h;U0.GetDimensions(w,h);if(id.x>=w||id.y>=h)return;float2 uv=(float2(id.xy)+.5)/float2(w,h);float4 v=Vapeur(uv,uv*Dim.xy);if(v.a<1e-4)return;float4 s=U0[id.xy];U0[id.xy]=float4(s.rgb*(1-v.a)+v.rgb,s.a);}

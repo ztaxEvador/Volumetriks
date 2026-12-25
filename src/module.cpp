@@ -11,8 +11,11 @@
 #include "tir.hpp"
 #include "jeu.hpp"
 #include "vague.hpp"
+#include "accident.hpp"
+#include "soleil.hpp"
 #include "fluidite.hpp"
 #include <deque>
+#include <map>
 #include <condition_variable>
 #include <cstdarg>
 using namespace boom;
@@ -63,7 +66,7 @@ struct Pousse{Ent e;int genre;float quand;V dv;bool soi=false;int essais=0,reste
 struct Frappe{uint64_t id=0;V pos;float attente=0,age=0;bool sautee=false,secousse=false;std::vector<Secondaire> secondaires;std::vector<Pousse> pousses;
  int type=FRAPPE;float kt=20;int nb=0,touchees=0;std::array<V,NB_BOMBES> impact{};std::array<float,NB_BOMBES> quand{};V axe{1,0,0};std::array<uint8_t,NB_BOMBES> style{};
  std::shared_ptr<vague::Vague> onde;float t_onde=0;int genre_onde=0,rang_onde=0,tours_onde=0,projetes=0,apres_onde=0,refus_onde=0;bool onde_finie=false;
- bool estime=false;float t_sol=0;
+ bool estime=false,eau=false;float t_sol=0;
  std::shared_ptr<boom::Relief> releve;std::shared_ptr<const boom::Relief> relief;float t_relief=0;int images_relief=0;double ms_relief=0;}; // releve : carte des hauteurs en cours de lecture          // altitude tiree de la carte, a corriger quand le terrain sera la   
 std::vector<Frappe> frappes;uint64_t prochain=1;double t_conf=0;float horloge=0,dernier_tir=-1e9f,recharge=0;
 // sons en attente : joues quand le bruit atteint le joueur
@@ -80,15 +83,15 @@ float kt_choisi(){float libre=kt_libre;return libre>0?libre:KT[std::clamp(int(pu
 
 // ---- interrupteurs du menu : -1 = comme dans le .ini, 0 = eteint, 1 = allume
 std::array<std::atomic<int>,ecran::NB_OPTIONS> choix_opt;Reglages conf_ini;std::atomic<bool> opt_changees{false};
-const char*NOM_OPT[ecran::NB_OPTIONS]={"explosions","feux","pneus","poussiere","projections","sons","secousse","flash","interaction","tirs","vapeur"};
+const char*NOM_OPT[ecran::NB_OPTIONS]={"explosions","feux","pneus","poussiere","projections","sons","secousse","flash","interaction","tirs","vapeur","moteur"};
 std::array<float*,2> champs(Reglages&r,int i){switch(i){case 0:return{&r.GameExplosions,nullptr};case 1:return{&r.FireSmoke,nullptr};case 2:return{&r.TireSmoke,nullptr};case 3:return{&r.DirtDust,nullptr};
- case 4:return{&r.ThrowObjects,&r.ThrowPeds};case 5:return{&r.Sounds,nullptr};case 6:return{&r.CameraShake,nullptr};case 7:return{&r.FlashPower,nullptr};case 8:return{&r.SmokeInteraction,nullptr};case 9:return{&r.GunSmoke,nullptr};default:return{&r.JetVapor,nullptr};}}
+ case 4:return{&r.ThrowObjects,&r.ThrowPeds};case 5:return{&r.Sounds,nullptr};case 6:return{&r.CameraShake,nullptr};case 7:return{&r.FlashPower,nullptr};case 8:return{&r.SmokeInteraction,nullptr};case 9:return{&r.GunSmoke,nullptr};case 10:return{&r.JetVapor,nullptr};default:return{&r.EngineSmoke,&r.CrashSmoke};}}
 void appliquer_options(){for(int i=0;i<ecran::NB_OPTIONS;i++){auto a=champs(conf,i),d=champs(conf_ini,i);int c=choix_opt[i];
   for(int k=0;k<2;k++)if(a[k])*a[k]=c<0?*d[k]:c?(*d[k]>0?*d[k]:1.f):0.f;}}
 bool option_active(int i){Reglages r=conf;return *champs(r,i)[0]>(i<6?.5f:0.f);}
 void lire_options(){for(auto&c:choix_opt)c=-1;std::ifstream f(dossier/L"volumetriks_options.txt");std::string n;int v;while(f>>n>>v)for(int i=0;i<ecran::NB_OPTIONS;i++)if(n==NOM_OPT[i])choix_opt[i]=v!=0;}
 void basculer(int i){choix_opt[i]=option_active(i)?0:1;std::ofstream o(dossier/L"volumetriks_options.txt",std::ios::trunc);
- for(int k=0;k<ecran::NB_OPTIONS;k++)if(choix_opt[k]>=0)o<<NOM_OPT[k]<<" "<<choix_opt[k].load()<<"\n";opt_changees=true;appliquer_options();}
+ for(int k=0;k<ecran::NB_OPTIONS;k++)if(choix_opt[k]>=0)o<<NOM_OPT[k]<<" "<<choix_opt[k].load()<<"\n";opt_changees=true;appliquer_options();journal("menu : option \"%s\" %s",NOM_OPT[i],choix_opt[i]?"allumee":"coupee");}
 
 void lire_conf(){static std::filesystem::file_time_type vu{};static bool prem=true;std::error_code e;auto p=dossier/L"volumetriks.ini";auto t=std::filesystem::last_write_time(p,e);
  if(!prem&&(e||t==vu))return;prem=false;if(!e)vu=t;conf=lire_reglages(p);conf_ini=conf;appliquer_options();touche=int(conf.Key);touche_menu=int(conf.MenuKey);touche_annule=int(conf.CancelKey);
@@ -100,7 +103,7 @@ std::optional<V> joueur(){auto ped=appel<Ent>("PLAYER::PLAYER_PED_ID");if(!ped||
 
 void demander(){
  int type=type_tir;
- if(int(frappes.size())>=int(conf.MaxSimultaneous)){journal("refuse : deja %d explosion(s) en cours",(int)frappes.size());annonce(true,3,T("Volumetriks : %d explosion(s) déjà en cours","Volumetriks: %d explosion(s) already active"),(int)frappes.size());return;}
+ if(int(frappes.size())>=jeu::NB_FRAPPES){journal("refuse : deja %d explosion(s) en cours",(int)frappes.size());annonce(true,3,T("Volumetriks : %d explosion(s) déjà en cours","Volumetriks: %d explosion(s) already active"),(int)frappes.size());return;}
  if(type==NUCLEAIRE)for(auto&f:frappes)if(f.type==NUCLEAIRE){annonce(true,3,T("Volumetriks : un champignon nucléaire est déjà en cours","Volumetriks: a mushroom cloud is already active"));return;}
  if(horloge-dernier_tir<recharge){float r=recharge-(horloge-dernier_tir);annonce(true,2,T("Volumetriks : recharge, encore %.0f s","Volumetriks: reloading, %.0f s left"),std::ceil(r));return;}
  vise::game::World monde(inv());
@@ -116,6 +119,10 @@ void demander(){
 std::optional<float> sol(V p){vise::game::World monde(inv());std::optional<float> z=monde.get_ground_z({p.x,p.y,1500.f});
  float eau=0;auto ok=inv().try_call<bool>(nat::WATER::GET_WATER_HEIGHT_NO_WAVES,vise::Vec3{p.x,p.y,z.value_or(0)+2},&eau);
  if(ok&&*ok&&std::isfinite(eau)&&(!z||eau>*z))z=eau;if(z&&(!std::isfinite(*z)||*z<-500||*z>3000))return std::nullopt;return z;}
+
+// Le point est-il pose sur l'eau (et non sur un pont, une digue ou une flaque) ? "z" vient de sol().
+bool sur_l_eau(V p){float eau=0;auto ok=inv().try_call<bool>(nat::WATER::GET_WATER_HEIGHT_NO_WAVES,v3(p+V{0,0,2}),&eau);if(!ok||!*ok||!std::isfinite(eau)||std::abs(eau-p.z)>.3f)return false;
+ vise::game::World monde(inv());auto r=monde.raycast(v3(p+V{0,0,1}),v3(p-V{0,0,.6f}),1|16);return !r||!r->hit;}
 
 // Altitude d'un point lointain, d'apres la carte de hauteurs du jeu (disponible sans charger le terrain).
 // "plancher" = le bas de la zone, "sommet" = le haut (toits, arbres, cretes). Jamais l'altitude du joueur.
@@ -163,7 +170,7 @@ struct Recensement{std::vector<Proche> liste,cours;V centre;int genre=0;size_t r
   if(rang>=cours.size()){liste.swap(cours);numero++;genre=0;}}
  void vider(){*this={};}} autour;
 
-static const char*const STYLES[NB_STYLES]={"classique","carburant","gerbe de terre","souffle rasant","grappe","champignon"};
+static const char*const STYLES[NB_STYLES]={"classique","carburant","gerbe de terre","souffle rasant","grappe","champignon","grenade","bombe collante","capot","accident","gerbe d'eau"};
 uint8_t style_au_hasard(){return conf.RandomEffects>.5f?jeu::tirer_style(graine,style_precedent):0;}
 bool remplacer(){return conf.RemoveGameFx>1.5f||(conf.RemoveGameFx>.5f&&conf.Volumetrics>.5f&&boom::dlss::pret);}
 void exploser(V p,int type,float puissance,bool son,float secousse){if(puissance<=0)return;
@@ -172,36 +179,76 @@ void exploser(V p,int type,float puissance,bool son,float secousse){if(puissance
  vise::game::Fire feu(inv());feu.add_explosion(v3(p),static_cast<vise::game::ExplosionTag>(type),puissance,son,remplacer(),secousse);}
 
 bool explosion_ici(int type,V c,float r){return inv().try_call<bool>(nat::FIRE::IS_EXPLOSION_IN_SPHERE,int32_t(type),v3(c),r).value_or(false);}
-bool explosion_dans(V c,float r){if(!par_types)return explosion_ici(-1,c,r);for(int t=0;t<64;t++)if(explosion_ici(t,c,r))return true;return false;}
+bool molotov=false,volatil=false; // le jeu signale un cocktail Molotov a portee
+std::vector<int> actifs; // detonations en cours autour du joueur ; les recherches ne portent que sur elles
+bool explosion_dans(V c,float r){for(int t:actifs)if(explosion_ici(t,c,r))return true;return false;}
+// Quels types detonent en ce moment ? Une seule question quand rien ne se passe.
+void types_actifs(V moi){actifs.clear();molotov=volatil=false;const float r=conf.GameRange*1.733f;if(!par_types&&!explosion_ici(-1,moi,r))return;
+ for(int t:jeu::DETONATIONS)if(explosion_ici(t,moi,r))actifs.push_back(t);
+ molotov=explosion_ici(2,moi,r);volatil=explosion_ici(3,moi,r);
+ static uint64_t dits=0;static float quand=0;if(!actifs.empty()||horloge<quand)return;quand=horloge+2;
+ for(int t=0;t<64;t++)if(!jeu::detone(t)&&t!=2&&t!=3&&!(dits>>t&1)&&explosion_ici(t,moi,r)){dits|=1ull<<t;journal("explosion de type %d (%s) : pas une vraie explosion, laissee au jeu",t,jeu::nom_anodin(t));}}
+
+// ---- molotov : le feu du jeu reste (il brule et blesse), ses flammes sont remplacees par une flaque volumetrique
+std::vector<jeu::Flaque> flaques;std::vector<jeu::Connue> connues_feu;
+bool flaques_voulues(){return conf.Molotov>.5f&&conf.FireSmoke>.5f&&conf.Volumetrics>.5f;}
+std::optional<int> feux_autour(V p,float r){auto n=appel<int32_t>("FIRE::GET_NUMBER_OF_FIRES_IN_RANGE",v3(p),r);if(!n||*n<0||*n>10000)return std::nullopt;return *n;}
+void nouvelle_molotov(V moi){
+ auto question=[](V c,float r){return molotov&&explosion_ici(2,c,r)||volatil&&explosion_ici(3,c,r);};
+ std::erase_if(connues_feu,[&](const jeu::Connue&k){return horloge-k.depuis>1.5f&&(horloge-k.depuis>40||!question(k.pos,2.5f));});
+ if(!molotov&&!volatil||!flaques_voulues())return;
+ int essais=160;V p;if(!jeu::chercher(question,moi,std::min(conf.GameRange,60.f),connues_feu,essais,p,3.5f))return;
+ {int reste=100;V q;if(jeu::affiner(question,p,3.5f,reste,q))p=q;}connues_feu.push_back({p,horloge});
+ if(int(flaques.size())>=jeu::NB_FLAQUES){size_t v=0;for(size_t i=1;i<flaques.size();i++)if(flaques[i].age>flaques[v].age)v=i;if(flaques[v].age<4){journal("molotov : deja %d flaques recentes, feu du jeu garde",jeu::NB_FLAQUES);return;}flaques.erase(flaques.begin()+v);}
+ float eau=0;auto ok=inv().try_call<bool>(nat::WATER::GET_WATER_HEIGHT_NO_WAVES,v3(p+V{0,0,2}),&eau);if(ok&&*ok&&std::isfinite(eau)&&eau>p.z+.2f)return;
+ vise::game::World monde(inv());jeu::Flaque f;
+ if(!jeu::etaler(f,p,uint32_t(prochain*7+1),[&](float x,float y)->float{auto r=monde.raycast({x,y,p.z+.7f},{x,y,p.z-2.5f},1|16);return !r||!r->hit?NAN:r->coords.z;})){journal("molotov en (%.1f, %.1f, %.1f) : pas de sol dessous, feu du jeu garde",p.x,p.y,p.z);return;}
+ f.id=prochain++;journal("molotov en (%.1f, %.1f, %.1f) : flaque de feu volumetrique, %d foyers",f.pos.x,f.pos.y,f.pos.z,f.n);flaques.push_back(f);}
+void bruler_flaques(float dt){
+ if(!flaques_voulues()){flaques.clear();return;}
+ bool retirer=conf.RemoveFireFx>1.5f||(conf.RemoveFireFx>.5f&&boom::dlss::pret);
+ for(auto&f:flaques){f.age+=dt;if(f.n&&f.age>=f.t_feu){f.t_feu=f.age+.5f;auto n=feux_autour(f.pos,3.5f);int k=n.value_or(-1);
+   if(k>0&&f.feux<=0)journal("molotov : le jeu compte %d feu(x) dans la flaque",k);if(k>0)f.feux=k;
+   f.sans_feu=k>0?0:f.sans_feu+.5f;
+   // le jeu dit quand ca s'eteint ; s'il ne compte jamais de feu ici, duree fixe
+   if(f.feux>0?f.sans_feu>=1&&f.age>3||f.age>45:f.age>12){journal("molotov : eteinte apres %.0f s",f.age);f.n=0;f.fin=f.age+6;}}
+  if(f.n&&retirer)fais("GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE",v3(f.pos),3.2f);}
+ std::erase_if(flaques,[](const jeu::Flaque&f){return f.age>f.fin;});}
 
 void reperer(){
- if(conf.GameExplosions<.5f)return;
+ if(conf.GameExplosions<.5f&&!flaques_voulues())return;
  // le jeu accepte-t-il "tous types" ? On le verifie une fois sur une explosion dont on connait le type.
  if(temoin&&horloge>t_scan){auto[p,type]=*temoin;temoin.reset();bool tous=explosion_ici(-1,p,8),seul=explosion_ici(type,p,8);
   if(tous||seul){types_verifies=true;par_types=!tous;}journal("detection des explosions du jeu : tous types %s, type %d %s",tous?"oui":"non",type,seul?"oui":"non");}
  if(horloge<t_scan)return;t_scan=horloge+(par_types?.25f:.1f);
+ auto moi=joueur();if(!moi)return;types_actifs(*moi);nouvelle_molotov(*moi);
  std::erase_if(connues,[](const jeu::Connue&k){return horloge-k.depuis>1.5f&&(horloge-k.depuis>30||!explosion_dans(k.pos,6));});
  // pendant une rafale : liste bornee, et moins de questions si chacune en coute 64
- if(connues.size()>32)connues.erase(connues.begin(),connues.end()-32);
- auto moi=joueur();if(!moi)return;int essais=par_types?24:160;V p;
+ if(connues.size()>96)connues.erase(connues.begin(),connues.end()-96);
+ if(actifs.empty()||conf.GameExplosions<.5f)return;V p;static int tour=0;tour=(tour+3)&7;
+ int essais=std::clamp(160+int(connues.size())*25,160,std::max(160,700/int(actifs.size()))); // beaucoup d'explosions connues a contourner
  auto question=[](V c,float r){return explosion_dans(c,r);};
- if(!jeu::chercher(question,*moi,conf.GameRange,connues,essais,p))return;
- if(!par_types){int reste=120;V q;if(jeu::affiner(question,p,3.5f,reste,q))p=q;}
+ if(!jeu::chercher(question,*moi,conf.GameRange,connues,essais,p,jeu::VOISINE,tour))return;
+ {int reste=120;V q;if(jeu::affiner(question,p,3.5f,reste,q))p=q;}
  connues.push_back({p,horloge});
- uint8_t style=style_au_hasard();
  // ce qui a explose : le jeu est interroge type par type
- uint64_t types=0;for(int t=0;t<64;t++)if(explosion_ici(t,p,5))types|=1ull<<t;
- float taille=jeu::taille_de(types);
+ uint64_t types=0;for(int t:actifs)if(explosion_ici(t,p,5))types|=1ull<<t;
+ bool eau_ici=false;float taille=jeu::taille_de(types);int propre=conf.SpecialEffects>.5f?jeu::style_propre(types):-1;uint8_t style=propre>=0?uint8_t(propre):style_au_hasard();
  // sur quoi : decor et objets fixes seulement (vehicules et pietons ne portent pas)
  vise::game::World monde(inv());jeu::Appui ap;const float tol=1.2f+.6f*taille;
  {auto h=monde.raycast(v3(p+V{0,0,.2f}),v3(p+V{0,0,3}),1|16);float haut=h&&h->hit?std::clamp(h->coords.z-.15f,p.z+.2f,p.z+3.f):p.z+3; // sous un plafond, partir de dessous
   ap=jeu::appui_de([&](float x,float y)->float{auto r=monde.raycast({x,y,haut},{x,y,p.z-25},1|16);return !r?INFINITY:r->hit?r->coords.z:NAN;},p,tol);
   // au-dessus de l'eau, ou dedans : l'effet part de la surface, sauf si un fond ou une route separe les deux (tunnel)
   float eau=0;auto ok=inv().try_call<bool>(nat::WATER::GET_WATER_HEIGHT_NO_WAVES,v3(p+V{0,0,2}),&eau);
-  if(ok&&*ok&&std::isfinite(eau)&&eau>p.z-tol&&eau<p.z+15&&(ap.air||eau>ap.z)){auto r=monde.raycast({p.x,p.y,std::max(eau,p.z)+.1f},{p.x,p.y,std::min(eau,p.z)},1);if(!r||!r->hit)ap={false,eau,p.z-eau};}}
+  if(ok&&*ok&&std::isfinite(eau)&&eau>p.z-tol&&eau<p.z+15&&(ap.air||eau>ap.z)){auto r=monde.raycast({p.x,p.y,std::max(eau,p.z)+.1f},{p.x,p.y,std::min(eau,p.z)},1);if(!r||!r->hit){
+    // assez d'eau pour une gerbe : sinon, le fond explose comme un sol
+    if(conf.WaterBlast>.5f&&(ap.air||eau-ap.z>.35f)){eau_ici=true;float vague=0;auto v=inv().try_call<bool>(nat::WATER::GET_WATER_HEIGHT,v3(p+V{0,0,2}),&vague);if(v&&*v&&std::isfinite(vague)&&std::abs(vague-eau)<4)eau=vague;}
+    ap={false,eau,p.z-eau};}}}
+ // une voiture ou un bateau brule meme a flot ; le reste, ou ce qui a deja coule, souleve une colonne d'eau, plus faible si c'est profond
+ if(eau_ici){float fond=-ap.hauteur;if(taille<.85f||fond>1.2f){style=EAU;taille=std::max(taille,.4f)*1.15f*std::clamp(1-(fond-4)/20,.35f,1.f);}else if(style==2)style=0;}
  const bool air=ap.air;const V lieu=p;if(!air)p.z=ap.z; // au sol, l'anneau de poussiere et la fumee partent de la surface
  if(air&&style==2)style=0; // pas de gerbe de terre loin du sol
- if(jeu::ajouter(foyers,p,conf.GameDuration,int(conf.GameMax),20*conf.GameScale,prochain,style,air,taille))journal("explosion du jeu en (%.1f, %.1f, %.1f) : volume ajoute, variante %s%s, a %.1f m de ce qu'il y a dessous, taille %.2f (types %llx)",lieu.x,lieu.y,lieu.z,STYLES[style],air?", en l'air":", au sol",ap.hauteur,taille,(unsigned long long)types);
+ if(jeu::ajouter(foyers,p,conf.GameDuration,jeu::NB_FOYERS,20*conf.GameScale,prochain,style,air,taille)){foyers.back().eau=eau_ici;journal("explosion du jeu en (%.1f, %.1f, %.1f) : volume ajoute, variante %s%s, a %.1f m de ce qu'il y a dessous, taille %.2f (types %llx)",lieu.x,lieu.y,lieu.z,STYLES[style],air?", en l'air":eau_ici?", dans l'eau":", au sol",ap.hauteur,taille,(unsigned long long)types);}
  if(remplacer())a_effacer.push_back({p,horloge+1.5f});}
 
 // Ce qui brule pres du joueur recoit une colonne de fumee volumetrique a la place de ses particules.
@@ -288,9 +335,10 @@ struct Controle{V p;int images=0;};std::vector<Controle> a_controler;int control
 void controler_impacts(){for(size_t i=0;i<a_controler.size();){auto&c=a_controler[i];bool la=appel<bool>("MISC::HAS_BULLET_IMPACTED_IN_AREA",v3(c.p),1.f,false,false).value_or(false);
   if(!la&&++c.images<8){i++;continue;}
   if(la)journal("impact : le jeu confirme une balle a moins de 1 m du point calcule (%d image(s) apres le tir)",c.images);else journal("impact : balle non confirmee par le jeu pres du point calcule");a_controler.erase(a_controler.begin()+i);}}
+std::optional<Touche> voiture_touchee; // derniere voiture atteinte par une balle : ses pneus sont regardes tout de suite
 void poussiere_de(const Touche&t,float pu){
  if(t.entite.valid()&&appel<bool>("ENTITY::IS_ENTITY_A_PED",t.entite).value_or(false))return; // pas de poussiere sur quelqu'un
- boom::sols::Eclat e=carnet.eclat(t.materiau);if(t.entite.valid()&&appel<bool>("ENTITY::IS_ENTITY_A_VEHICLE",t.entite).value_or(false))e=boom::sols::eclat_de("vehicle");else if(t.materiau)noter_materiau(t.materiau,"impact",carnet.sol(t.materiau).nom);
+ boom::sols::Eclat e=carnet.eclat(t.materiau);if(t.entite.valid()&&appel<bool>("ENTITY::IS_ENTITY_A_VEHICLE",t.entite).value_or(false)){e=boom::sols::eclat_de("vehicle");voiture_touchee=t;}else if(t.materiau)noter_materiau(t.materiau,"impact",carnet.sol(t.materiau).nom);
  fusils.toucher(t.pos,t.normale,pu,e,prochain);}
 // Effets d'origine des armes, remplaces par un effet qui n'existe pas (meme moyen que pour les pneus). Noms de GTA V :
 // ceux que GTA VI ne connait pas sont sans effet. REMOVE_PARTICLE_FX_IN_RANGE, plus bas, complete.
@@ -313,7 +361,7 @@ bool arme_en_main(){auto ped=appel<Ent>("PLAYER::PLAYER_PED_ID");if(ped&&ped->va
 bool vise_ou_tire(){if(t_tir>=0&&horloge-t_tir<2)return true;auto j=appel<int32_t>("PLAYER::PLAYER_ID");return j&&appel<bool>("PLAYER::IS_PLAYER_FREE_AIMING",*j).value_or(false);}
 void tirs_armes(float dt){
  bool armee=conf.Volumetrics>.5f&&conf.GunSmoke>.5f&&arme_en_main();tirs_du_jeu();reduire_impacts(tirs_vanilla&&(armee||vise_ou_tire()));controler_impacts();
- fusils.avancer(dt);if(conf.Volumetrics<.5f||conf.GunSmoke<.5f){fusils.nuages.clear();a_controler.clear();return;}
+ fusils.avancer(dt);if(conf.Volumetrics<.5f||conf.GunSmoke<.5f){std::erase_if(fusils.nuages,[](auto&n){return !n.pneu||conf.Volumetrics<.5f;});a_controler.clear();return;}
  auto ped=appel<Ent>("PLAYER::PLAYER_PED_ID");if(!ped||!ped->valid())return;bool tire=appel<bool>("PED::IS_PED_SHOOTING",*ped).value_or(false);
  bool suivre=fusils.canon()&&fusils.canon()->age-fusils.canon()->dernier<2.5f;if(!tire&&!suivre){tirait=false;return;}
  // une arme de poing, pas un coup de poing ni un lance-pierre : le jeu doit donner un objet arme
@@ -340,7 +388,19 @@ void tirs_armes(float dt){
 
 // ---- fumee de pneus et poussiere du vehicule du joueur
 std::array<int,4> os{-1,-1,-1,-1};std::array<boom::sols::Sol,4> sols_roues{};V avant_prec{};float lacet=0,t_vanilla=0,en_l_air=0,pluie=0,t_meteo=0;bool pneus_vanilla=false,dans_eau=false;int roue_vue=0;
-boom::pneus::Scene derniere;bool a_derniere=false;
+boom::pneus::Motrices motrices;std::map<uint32_t,boom::pneus::Motrices> motrices_de;uint32_t modele_v=0;std::array<bool,4> creves{};float t_creve=0;bool roue_milieu=false,creve_perdu=false; // motrices_de : retenu par modele
+// Pneus eclates. (IS_VEHICLE_WHEEL_DESTROYED ne prend pas un numero de roue mais une adresse ou ecrire : l'appeler avec un numero fige le jeu.)
+// Numeros du jeu : 0 et 1 devant, 2 et 3 au milieu, 4 et 5 derriere, 6 et 7 pour les deux-roues.
+void etat_pneus(){if(horloge<t_creve)return;t_creve=horloge+.25f;std::array<bool,4> c{};bool moto=os[1]<0&&os[0]>=0;std::string l;
+ for(int k=0;k<8;k++){bool e=appel<bool>("VEHICLE::IS_VEHICLE_TYRE_BURST",vehicule,int32_t(k),false).value_or(false);if(!e)continue;
+  l+=" "+std::to_string(k);int r=k<2?k:k<4?(roue_milieu?-1:k):k<6?k-2:moto?(k-6)*2:-1;if(r>=0)c[r]=true;}
+ if(moto){c[1]=c[0];c[3]=c[2];}bool perdu=l.empty()&&appel<bool>("VEHICLE::_IS_VEHICLE_ANY_TYRE_BURST",vehicule).value_or(false);
+ if(c!=creves||perdu!=creve_perdu)journal("pneus eclates :%s -> avant %d %d, arriere %d %d",perdu?" quelque part, sans dire lequel":l.empty()?" aucun":l.c_str(),c[0],c[1],c[2],c[3]);creves=c;creve_perdu=perdu;}
+// Presque a l'arret : quelles roues tournent ?
+void roues_motrices(float vit,float dt){if(dt<=0)return;if(vit>1.2f||os[0]<0||os[2]<0){motrices.vider();return;}std::array<std::optional<V>,4> r;
+ for(int i=0;i<4;i++)if(os[i]>=0)if(auto q=appel<vise::Vec3>("ENTITY::_GET_WORLD_ROTATION_OF_ENTITY_BONE",vehicule,os[i],false,int32_t(2)))r[i]=vv(*q);
+ int av=motrices.etat;if(!motrices.voir(r)||!motrices.etat)return;if(modele_v)motrices_de[modele_v]=motrices;if(motrices.etat!=av){journal("roues motrices : %s",motrices.etat==1?"avant":motrices.etat==2?"arriere":"les quatre");}}
+boom::pneus::Scene derniere;bool a_derniere=false;float dt_image=0;
 const char*VANILLA[]={"wheel_burnout_hard","wheel_burnout_hard_bike","wheel_burnout_hard_open","wheel_burnout_hard_open_lrg","wheel_fric_generic_hard","wheel_fric_generic_hard_dusty",
  // variantes probables des memes noms : sans effet si le jeu ne les connait pas
  "wheel_fric_generic_hard_wet","wheel_fric_generic_soft","wheel_fric_generic_soft_dusty","wheel_fric_generic_loose","wheel_fric_hard","wheel_fric_hard_dusty","wheel_burnout_soft","wheel_burnout_generic_hard","wheel_burnout_hard_dusty","wheel_burnout_hard_wet"};
@@ -349,16 +409,55 @@ void fumee_du_jeu(){bool enlever=conf.RemoveTireFx>1.5f||conf.TireSmoke>.5f&&con
  if(enlever==pneus_vanilla&&!(enlever&&horloge>t_vanilla))return;t_vanilla=horloge+4;
  for(auto n:VANILLA){int32_t h=int32_t(vise::game::joaat32(n));fais("GRAPHICS::RESET_PARTICLE_FX_OVERRIDE",h);if(enlever)fais("GRAPHICS::SET_PARTICLE_FX_OVERRIDE",h,int32_t(vise::game::joaat32("volumetriks_aucun_effet")));}
  pneus_vanilla=enlever;}
-void pneus(float dt){
+// ---- accidents : nuage au point touche, puis vapeur si le radiateur est creve
+boom::accident::Detecteur chocs;boom::accident::Radiateur radiateur;bool vole=false; // un avion encaisse 9 g en virage : pas un accident
+void accident(float dt,const Obstacle&m,const Gabarit&g,float sol,bool moteur_devant){
+ bool pousse=false;for(auto&f:foyers)pousse|=detonation(f.style[0])&&f.age<.7f&&len(f.pos-m.centre)<22;for(auto&f:frappes)pousse|=f.sautee&&f.age<(f.type==NUCLEAIRE?30:4)&&len(f.pos-m.centre)<(f.type==NUCLEAIRE?6000:110);
+ radiateur.avancer(dt);auto k=chocs.voir(dt,{m.centre,m.droite,m.avant,std::max(m.demiLarg,.3f),std::max(m.demiLong,.6f)},m.vitesse,pousse);if(!k||conf.CrashSmoke<.5f)return;
+ if(moteur_devant||g.hi.y>1.5f)radiateur.choc(*k,moteur_devant);
+ // sur la terre, le choc souleve la terre ; sur la route, de la poudre grise et peu de poussiere
+ int r=k->cote>=0?0:2;float terre=std::clamp(std::max(sols_roues[r].terre,sols_roues[r+1].terre),0.f,1.f);V t=V{.35f,.345f,.34f}*(1-terre*.6f)+V{.27f,.21f,.15f}*(terre*.6f);
+ V p=k->ou;p.z=sol;float taille=std::clamp(.20f+.022f*k->force,.26f,.72f)*conf.CrashAmount;jeu::ajouter(foyers,p,9,jeu::NB_FOYERS,0,prochain,ACCIDENT,false,taille);auto&f=foyers.back();f.rebond=k->sens;f.poudre=terre;f.teinte=t;fumee_pneus_fin=std::max(fumee_pneus_fin,horloge+20);
+ static int dits=0;if(dits++<60)journal("accident : %.0f km/h perdus, touche %s, sol %s, radiateur %.0f %%",k->force*3.6f,k->cote>0?"devant":k->cote<0?"derriere":"sur le flanc",sols_roues[r].nom,radiateur.debit()*100);}
+// ---- moteur abime : d'ou sort la fumee, et combien
+int os_moteur=-1;const char*nom_moteur="";float t_moteur=0,t_capot=0,sante_dite=9,mort_depuis=-1;std::optional<float> haut_capot;boom::pneus::Panne en_panne;
+std::vector<Ent> autres_voitures;size_t rang_voiture=0;uint32_t voitures_vues=0;std::optional<std::pair<Ent,float>> trouvee;
+float sante_moteur(Ent e){float h=appel<float>("VEHICLE::GET_VEHICLE_ENGINE_HEALTH",e).value_or(1);return std::isfinite(h)?h:1;}
+bool fume_moteur(){return (conf.EngineSmoke>.5f||conf.CrashSmoke>.5f)&&conf.Volumetrics>.5f;}
+bool moteur_interdit=false; // en feu ou sous l'eau
+void nouveau_moteur(){vole=appel<bool>("VEHICLE::IS_THIS_MODEL_A_PLANE",appel<uint64_t>("ENTITY::GET_ENTITY_MODEL",vehicule).value_or(0)).value_or(false);os_moteur=-1;nom_moteur="aucun";for(const char*o:{"engine","overheat","overheat_2"}){int b=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",vehicule,int32_t(vise::game::joaat32(o))).value_or(-1);if(b>=0){os_moteur=b;nom_moteur=o;break;}}
+ chocs.vider();radiateur.vider();t_moteur=t_capot=0;haut_capot.reset();en_panne={};sante_dite=9;mort_depuis=-1;}
+void moteur(boom::pneus::Scene&s,const Gabarit&g,V base){if(!fume_moteur())return;const Obstacle&m=s.moi;V p=base+m.avant*(g.hi.y*.62f)+V{0,0,(g.lo.z+g.hi.z)*.5f+.1f};
+ if(os_moteur>=0)if(auto w=appel<vise::Vec3>("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE",vehicule,os_moteur);w&&bon(vv(*w))&&len(vv(*w)-m.centre)<8)p=vv(*w);
+ if(horloge>=t_moteur){t_moteur=horloge+.25f;float h=sante_moteur(vehicule);en_panne=conf.EngineSmoke>.5f?boom::pneus::panne(h):boom::pneus::Panne{};moteur_interdit=false;
+  if(en_panne.debit>0||radiateur.part>0){if(h<=0){if(mort_depuis<0)mort_depuis=horloge;}else mort_depuis=-1;
+   if(mort_depuis>=0)en_panne.debit*=std::clamp(1-(horloge-mort_depuis-60)/30,0.f,1.f); // une epave finit par refroidir
+   if((conf.FireSmoke>.5f&&en_feu({vehicule,2})||noye(vehicule,p))){en_panne.debit=0;moteur_interdit=true;}} // en feu, la colonne du feu suffit ; sous l'eau, rien
+  if(std::abs(h-sante_dite)>.08f){sante_dite=h;journal("moteur : sante %.2f, fumee %.0f %%, noirceur %.0f %%, sortie %s",h,en_panne.debit*100,en_panne.suie*100,nom_moteur);}}
+ const float debit=moteur_interdit?0:std::max(en_panne.debit,radiateur.debit());if(debit<=0)return;
+ if(horloge>=t_capot){t_capot=horloge+3;auto t=balle(p+V{0,0,2.5f},p-V{0,0,.5f},Ent{});if(t&&t->entite==vehicule){bool prem=!haut_capot;haut_capot=std::clamp(t->pos.z-p.z,-.3f,1.3f);if(prem)journal("moteur : capot a %.2f m au-dessus de %s",*haut_capot,nom_moteur);}}
+ s.ou_moteur=p+V{0,0,haut_capot.value_or(.25f)+.04f};s.capot=s.ou_moteur.z-.08f;s.sens=dot(p-m.centre,m.avant)>=-.15f?1.f:-1.f;s.large=std::clamp(m.demiLarg*.58f,.08f,.75f);s.moteur=debit*conf.EngineAmount;s.suie=en_panne.suie;fumee_pneus_fin=std::max(fumee_pneus_fin,horloge+20);
+ if(conf.RemoveEngineFx>.5f&&boom::dlss::etat_gomme==2)for(int k=0;k<(len(m.vitesse)>6?3:1);k++)fais("GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE",v3(s.ou_moteur-m.vitesse*(dt_image*k)),1.3f);}
+// A pied : la voiture qu'on vient de quitter, sinon la plus proche dont le moteur fume. Quelques-unes sont examinees par image.
+std::optional<Ent> voiture_en_panne(V moi){if(!fume_moteur())return std::nullopt;
+ if(vehicule.valid()){auto p=place(vehicule);if(p&&len(*p-moi)<60&&appel<bool>("ENTITY::DOES_ENTITY_EXIST",vehicule).value_or(false)&&(radiateur.part>0||conf.EngineSmoke>.5f&&boom::pneus::panne(sante_moteur(vehicule)).debit>0))return vehicule;}
+ if(a_derniere&&horloge<fumee_pneus_fin)return std::nullopt; // la fumee deja en l'air finit d'abord
+ if(rang_voiture>=autres_voitures.size()){if(trouvee){auto e=trouvee->first;trouvee.reset();return e;}if(voitures_vues==autour.numero)return std::nullopt;voitures_vues=autour.numero;autres_voitures.clear();rang_voiture=0;for(auto&q:autour.liste)if(q.genre==2&&len(q.pos-moi)<40)autres_voitures.push_back(q.e);}
+ for(int k=0;k<4&&rang_voiture<autres_voitures.size();k++){Ent e=autres_voitures[rang_voiture++];if(boom::pneus::panne(sante_moteur(e)).debit<=0)continue;auto p=place(e);if(!p)continue;float d=len(*p-moi);if(!trouvee||d<trouvee->second)trouvee={e,d};}
+ return std::nullopt;}
+void pneus(float dt){dt_image=dt;
  fumee_du_jeu();en_voiture=false;boom::pneus::Scene s;s.dt=dt;bool ok=false;
- if(conf.Volumetrics<.5f||(conf.TireSmoke<.5f&&conf.DirtDust<.5f)){std::lock_guard g(boom::dlss::partage.mx);boom::dlss::partage.nb=0;a_derniere=false;return;}
+ if(conf.Volumetrics<.5f||(conf.TireSmoke<.5f&&conf.DirtDust<.5f&&conf.EngineSmoke<.5f&&conf.CrashSmoke<.5f)){std::lock_guard g(boom::dlss::partage.mx);boom::dlss::partage.nb=0;a_derniere=false;return;}
  auto ped=appel<Ent>("PLAYER::PLAYER_PED_ID");std::optional<Ent> v;
  if(ped&&ped->valid()&&appel<bool>("PED::IS_PED_IN_ANY_VEHICLE",*ped,false,false,false).value_or(false))v=appel<Ent>("PED::GET_VEHICLE_PED_IS_USING",*ped,false);
+ bool conduit=v&&v->valid();if(!conduit&&ped&&ped->valid()&&fume_moteur())if(auto moi=place(*ped))v=voiture_en_panne(*moi);
  Gabarit g;
  if(v&&v->valid()){
   if(!(*v==vehicule)){vehicule=*v;sols_roues={};avant_prec={};lacet=0;en_l_air=0;const char*o[]={"wheel_lf","wheel_rf","wheel_lr","wheel_rr"};
-   for(int i=0;i<4;i++)os[i]=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",vehicule,int32_t(vise::game::joaat32(o[i]))).value_or(-1);journal("vehicule : roues %d %d %d %d",os[0],os[1],os[2],os[3]);}
-  en_voiture=true;ok=mesure(vehicule,2,s.moi,g)&&g.roues;}
+   for(int i=0;i<4;i++)os[i]=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",vehicule,int32_t(vise::game::joaat32(o[i]))).value_or(-1);journal("vehicule : roues %d %d %d %d",os[0],os[1],os[2],os[3]);
+   roue_milieu=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",vehicule,int32_t(vise::game::joaat32("wheel_lm1"))).value_or(-1)>=0;creves={};creve_perdu=false;t_creve=0;
+   modele_v=appel<uint32_t>("ENTITY::GET_ENTITY_MODEL",vehicule).value_or(0);bool dg=motrices.degres;motrices={};motrices.degres=dg;if(auto q=motrices_de.find(modele_v);q!=motrices_de.end()){motrices=q->second;motrices.vider();}nouveau_moteur();}
+  en_voiture=conduit;ok=mesure(vehicule,2,s.moi,g)&&g.roues;}
  if(ok){Obstacle&m=s.moi;V base=m.centre-V{0,0,(g.hi.z+g.lo.z)*.5f};float bas=base.z+g.lo.z;bool reel=false;std::array<bool,4> double_{};
   for(int i=0;i<4;i++){int b=os[i];if(b<0&&i%2){b=os[i-1];double_[i]=b>=0;} // deux-roues : une seule roue par essieu
    std::optional<vise::Vec3> w;if(b>=0)w=appel<vise::Vec3>("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE",vehicule,b);
@@ -366,21 +465,23 @@ void pneus(float dt){
   s.sol=reel?std::min(s.roue[2].z,s.roue[3].z)-.33f:bas;for(auto&q:s.roue)q.z=std::max(q.z-.33f,s.sol-.1f)+.22f;
   if(dt>0&&len(avant_prec)>.5f)lacet+=(std::clamp(cross(avant_prec,m.avant).z/dt,-5.f,5.f)-lacet)*std::min(1.f,dt*15);avant_prec=m.avant;
   boom::pneus::Etat e;e.centre=m.centre;e.avant=m.avant;e.vitesse=m.vitesse;e.roue=s.roue;e.lacet=lacet;e.burnout=appel<bool>("VEHICLE::IS_VEHICLE_IN_BURNOUT",vehicule).value_or(false);
+  roues_motrices(len(m.vitesse),dt);etat_pneus();e.creve=creves;
+  e.motrices=motrices.etat?motrices.etat:motrices.a[0]&&motrices.a[2]&&(motrices.n<5&&motrices.somme[0]+motrices.somme[1]>.3f)?0:2; // le temps de voir (moins de 0,2 s), rien ne fume
   en_l_air=appel<bool>("VEHICLE::IS_VEHICLE_ON_ALL_WHEELS",vehicule).value_or(true)?0:en_l_air+dt;e.air=en_l_air;
   // une roue sondee par image : chacune l'est toutes les quatre images
   if(len(m.vitesse)>1||e.burnout){roue_vue=(roue_vue+1)%4;sols_roues[roue_vue]=sol_sous(s.roue[roue_vue]+V{0,0,.11f},vehicule,sols_roues[roue_vue]);}
   {float a=0,b=0;for(auto&q:sols_roues){a+=q.sable()?q.terre:0;b+=q.terre;}s.sable=b>0?a/b:0;}
   if(horloge>t_meteo){t_meteo=horloge+.5f;pluie=appel<float>("MISC::GET_RAIN_LEVEL").value_or(0);if(!std::isfinite(pluie))pluie=0;
    float eau=0;auto o=inv().try_call<bool>(nat::WATER::GET_WATER_HEIGHT_NO_WAVES,v3(m.centre),&eau);dans_eau=o&&*o&&std::isfinite(eau)&&eau>s.sol+.05f;}
-  e.sol=sols_roues;e.pluie=pluie;auto sortie=boom::pneus::emettre(e);
+  e.sol=sols_roues;e.pluie=pluie;auto sortie=conduit?boom::pneus::emettre(e):boom::pneus::Sortie{};{bool devant=true;if(os_moteur>=0)if(auto w=appel<vise::Vec3>("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE",vehicule,os_moteur);w&&bon(vv(*w)))devant=dot(vv(*w)-m.centre,m.avant)>=-.15f;if(conduit&&!vole)accident(dt,m,g,s.sol,devant);else{chocs.vider();radiateur.avancer(dt);}}moteur(s,g,base);
   // quel que soit leur nom, les particules du jeu sont retirees autour de chaque roue et juste derriere, a chaque image
   if(pneus_vanilla&&!dans_eau&&(len(m.vitesse)>1||e.burnout))for(int i=0;i<4;i++)if(!double_[i])for(int k=0;k<(len(m.vitesse)>6?3:1);k++)fais("GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE",v3(s.roue[i]-m.vitesse*(dt*k)+V{0,0,.15f}),1.1f);
   if(!dans_eau)for(int i=0;i<4;i++)if(!double_[i]){if(conf.TireSmoke>.5f)s.glisse[i]=sortie.glisse[i];if(conf.DirtDust>.5f)s.terre[i]=sortie.terre[i]*conf.DustAmount;}
   s.nature=sortie.nature;if(!dans_eau)for(int i=0;i<4;i++)if(!double_[i])s.jets[i]=boom::pneus::dur(sortie.nature[i])?(conf.TireSmoke>.5f?sortie.jets[i]:0):(conf.DirtDust>.5f?sortie.jets[i]*std::min(conf.DustAmount,1.5f):0);
   float total=0;for(int i=0;i<4;i++)total+=s.glisse[i]+s.terre[i]+s.jets[i];if(total>.02f){fumee_pneus_fin=horloge+20;static float prochain_bilan=0;if(horloge>prochain_bilan){prochain_bilan=horloge+10;
-   journal("pneus : gomme %.2f %.2f, poussiere %.2f %.2f %.2f %.2f, sable %.0f %%, sols %s %s %s %s",s.glisse[2],s.glisse[3],s.terre[0],s.terre[1],s.terre[2],s.terre[3],s.sable*100,sols_roues[0].nom,sols_roues[1].nom,sols_roues[2].nom,sols_roues[3].nom);}}
+   journal("pneus : gomme avant %.2f %.2f arriere %.2f %.2f, poussiere %.2f %.2f %.2f %.2f, sable %.0f %%, sols %s %s %s %s",s.glisse[0],s.glisse[1],s.glisse[2],s.glisse[3],s.terre[0],s.terre[1],s.terre[2],s.terre[3],s.sable*100,sols_roues[0].nom,sols_roues[1].nom,sols_roues[2].nom,sols_roues[3].nom);}}
   s.valide=true;derniere=s;a_derniere=true;}
- else if(a_derniere){s=derniere;s.dt=dt;s.glisse={};s.terre={};s.jets={};s.moi.vitesse={};s.autres.clear();if(horloge>fumee_pneus_fin)a_derniere=false;}
+ else if(a_derniere){s=derniere;s.dt=dt;s.glisse={};s.terre={};s.jets={};s.moteur=0;s.moi.vitesse={};s.autres.clear();if(horloge>fumee_pneus_fin)a_derniere=false;}
  else return;
  // les autres voitures qui derapent
  if(pneus_vanilla)for(auto&o:monde_jeu.obstacles)if(!o.moi&&o.genre==VEHICULE&&std::abs(dot(o.vitesse,o.droite))>1.5f)for(int i=0;i<4;i++)fais("GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE",v3(o.centre+o.droite*(i%2?o.demiLarg:-o.demiLarg)+o.avant*((i<2?.65f:-.65f)*o.demiLong)-V{0,0,o.demiHaut}),1.1f);
@@ -422,7 +523,8 @@ void brasier(float dt){
  std::erase_if(brasiers,[](const jeu::Brasier&b){return b.age>b.fin;});
  // les positions suivent a chaque image (une voiture en feu peut rouler)
  for(auto&b:brasiers)for(auto&f:b.flammes){Ent e{};e.lo=f.cle;e.hi=f.cle_haut;if(auto p=place(e))f.pos=*p;}
- for(auto&b:brasiers){size_t n=b.flammes.size();std::erase_if(b.flammes,[](const jeu::Flamme&f){Ent e{};e.lo=f.cle;e.hi=f.cle_haut;if(!noye(e,f.pos))return false;eteindre_feu(e,f.pos);return true;});
+ static uint32_t ronde=0;ronde++;uint32_t rang_f=0; // sous l'eau ? une flamme sur quatre par image
+ for(auto&b:brasiers){size_t n=b.flammes.size();std::erase_if(b.flammes,[&](const jeu::Flamme&f){if((rang_f+++ronde)%4)return false;Ent e{};e.lo=f.cle;e.hi=f.cle_haut;if(!noye(e,f.pos))return false;eteindre_feu(e,f.pos);return true;});
   if(n&&b.flammes.empty()){b.fin=b.age+1.2f;journal("feu eteint par l'eau");}} // la fumee deja sortie se dissipe vite
  // la grille de fumee suit ses flammes
  for(auto&b:brasiers)if(!b.flammes.empty()){V s{};for(auto&f:b.flammes)s=s+f.pos;b.centre=s*(1.f/b.flammes.size())+V{0,0,-.5f};}
@@ -432,8 +534,51 @@ void brasier(float dt){
  for(int k=0;k<20&&rang<file.size();k++,rang++){auto&q=file[rang];if(!en_feu(q))continue;auto p=place(q.e);if(p&&noye(q.e,*p)){eteindre_feu(q.e,*p);continue;}if(p)vues.push_back({q.e.lo,q.e.hi,*p,0});}
  if(rang<file.size())return;encours=false;const V*moi=&centre;
  std::sort(vues.begin(),vues.end(),[&](const jeu::Flamme&a,const jeu::Flamme&b){return len(a.pos-*moi)<len(b.pos-*moi);});
- size_t avant=brasiers.size();jeu::regrouper(brasiers,vues,int(conf.FireSmokeMax),prochain);
+ size_t avant=brasiers.size();jeu::regrouper(brasiers,vues,jeu::NB_BRASIERS,prochain);
  if(brasiers.size()>avant)journal("feu repere : %d objet(s) en feu, fumee volumetrique",(int)vues.size());}
+// ---- capot : le jeu ne previent pas quand il saute. On regarde l'etat de celui de chaque voiture proche (porte numero 4),
+// quelques-unes par image ; l'effet part quand il passe d'intact a abime.
+void capots(float){static std::vector<Proche> file;static size_t rang=0;static uint32_t vu=0;struct Etat{bool abime=false;float vu=0;};static std::map<std::pair<uint64_t,uint64_t>,Etat> etats;
+ if(conf.HoodPop<.5f||conf.GameExplosions<.5f||conf.Volumetrics<.5f){etats.clear();return;}
+ if(rang>=file.size()){if(vu==autour.numero)return;vu=autour.numero;rang=0;file.clear();for(auto&q:autour.liste)if(q.genre==2&&len(q.pos-autour.centre)<45)file.push_back(q);std::erase_if(etats,[](auto&e){return horloge-e.second.vu>8;});}
+ for(int k=0;k<5&&rang<file.size();k++,rang++){Ent e=file[rang].e;if(!appel<bool>("ENTITY::DOES_ENTITY_EXIST",e).value_or(false))continue;
+  auto d=appel<bool>("VEHICLE::IS_VEHICLE_DOOR_DAMAGED",e,int32_t(4));if(!d)continue;auto[i,neuf]=etats.try_emplace({e.lo,e.hi});bool avant=neuf?*d:i->second.abime;i->second={*d,horloge};if(!*d||avant)continue; // deja abime quand on l'a vu : rien
+  auto c=place(e);if(!c)continue;bool saute=false;for(auto&f:foyers)saute|=detonation(f.style[0])&&f.age<2.5f&&len(f.pos-*c)<9;if(saute||noye(e,*c))continue; // emporte par une explosion
+  V p=*c;int b=-1;for(const char*o:{"engine","bonnet"})if((b=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",e,int32_t(vise::game::joaat32(o))).value_or(-1))>=0)break;
+  if(b>=0){if(auto w=appel<vise::Vec3>("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE",e,b);w&&bon(vv(*w))&&len(vv(*w)-*c)<8)p=vv(*w);}
+  else{auto&g=gabarit(appel<uint64_t>("ENTITY::GET_ENTITY_MODEL",e).value_or(0));if(auto a=appel<vise::Vec3>("ENTITY::GET_ENTITY_FORWARD_VECTOR",e);a&&bon(vv(*a)))p=*c+vv(*a)*(g.hi.y*.65f);}
+  p.z+=.35f;float sante=std::clamp(sante_moteur(e),0.f,1.f),taille=.26f+.12f*(1-sante); // plus le moteur est abime, plus ca crache
+  jeu::ajouter(foyers,p,10,jeu::NB_FOYERS,0,prochain,CAPOT,true,taille);journal("capot arrache en (%.1f, %.1f, %.1f) : jet de vapeur, moteur a %.0f %%",p.x,p.y,p.z,sante*100);}}
+
+// ---- pneu qui eclate : la aussi, le jeu ne previent pas. Une question par voiture ("un pneu creve ?"), le detail des roues
+// seulement si oui. La voiture sur laquelle on tire et celle du joueur sont regardees a chaque image, les autres a tour de role.
+bool pneu_creve(const Proche&q,const std::optional<V>&balle_ici){struct Etat{uint32_t roues=0;float vu=0;};static std::map<std::pair<uint64_t,uint64_t>,Etat> etats;static float menage=0;
+ if(horloge>menage){menage=horloge+3;std::erase_if(etats,[](auto&e){return horloge-e.second.vu>8;});}
+ Ent e=q.e;uint32_t r=0;if(appel<bool>("VEHICLE::_IS_VEHICLE_ANY_TYRE_BURST",e).value_or(false))for(int k=0;k<8;k++)if(appel<bool>("VEHICLE::IS_VEHICLE_TYRE_BURST",e,int32_t(k),false).value_or(false))r|=1u<<k;
+ auto[i,neuf]=etats.try_emplace({e.lo,e.hi});uint32_t avant=neuf?0:i->second.roues;i->second={r,horloge};uint32_t creves_=r&~avant;if(!creves_||neuf&&!balle_ici)return false; // deja crevee quand on l'a vue : rien
+ auto c=place(e);auto a=appel<vise::Vec3>("ENTITY::GET_ENTITY_FORWARD_VECTOR",e);if(!c||!a||!bon(vv(*a))||noye(e,*c))return false;
+ for(auto&f:foyers)if(detonation(f.style[0])&&f.age<2.5f&&len(f.pos-*c)<10)return false;for(auto&f:frappes)if(f.sautee&&f.age<(f.type==NUCLEAIRE?30:4)&&len(f.pos-*c)<(f.type==NUCLEAIRE?6000:110))return false; // une explosion couvre tout
+ V av=vv(*a);av.z=0;float l=len(av);if(l<.2f)return false;av=av*(1/l);const V dr{av.y,-av.x,0};auto&g=gabarit(appel<uint64_t>("ENTITY::GET_ENTITY_MODEL",e).value_or(0));bool fait=false;
+ static constexpr const char*OS[8]={"wheel_lf","wheel_rf","wheel_lm1","wheel_rm1","wheel_lr","wheel_rr","wheel_lf","wheel_lr"}; // 6 et 7 : deux-roues
+ for(int k=0;k<8;k++){if(!(creves_>>k&1))continue;std::optional<V> p;int b=appel<int32_t>("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME",e,int32_t(vise::game::joaat32(OS[k]))).value_or(-1);
+  if(b>=0)if(auto w=appel<vise::Vec3>("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE",e,b);w&&bon(vv(*w))&&len(vv(*w)-*c)<12)p=vv(*w);
+  if(!p)p=*c+dr*((k&1&&k<6?1.f:-1.f)*g.hi.x*.85f)+av*(k<2||k==6?g.hi.y*.62f:k<4?0.f:g.lo.y*.62f)+V{0,0,g.lo.z+.33f};
+  if(neuf&&len(*p-*balle_ici)>.9f)continue; // premiere fois qu'on voit cette voiture : seulement la roue que la balle vient de toucher
+  float cote=dot(*p-*c,dr);V dehors=dr*(cote<0?-1.f:1.f);if(std::abs(cote)<.25f&&balle_ici&&dot(*balle_ici-*p,dr)*(cote<0?-1:1)<0)dehors=dehors*-1; // moto : du cote de la balle
+  auto s=balle(*p+dehors*.35f,*p+dehors*.35f-V{0,0,1.3f},e);float sol=s?s->pos.z:p->z-.35f,rayon=std::clamp(p->z-sol,.22f,.62f);if(s&&p->z-s->pos.z>.9f)sol=p->z-1.2f; // roue en l'air
+  V t=V{.47f,.465f,.455f};if(s){auto q_=carnet.eclat(s->materiau);if(q_.poussiere>0)t=t*.6f+V{q_.r,q_.g,q_.b}*.4f;}
+  fusils.eclater(*p+dehors*.16f,dehors,sol,std::clamp(rayon/.34f,.7f,1.7f),t,prochain);fait=true;fumee_pneus_fin=std::max(fumee_pneus_fin,horloge+4);
+  if(conf.RemoveTireFx>1.5f||conf.RemoveTireFx>.5f&&boom::dlss::pret)effacer_la(*p,1.1f,.35f);
+  static int dits=0;if(dits++<60)journal("pneu eclate : roue %d (%s), rayon %.2f m, a %.1f m%s",k,b>=0?OS[k]:"place estimee",rayon,joueur()?len(*joueur()-*p):0.f,balle_ici?", sous une balle":"");}
+ return fait;}
+void eclatements(){static std::vector<Proche> file;static size_t rang=0;static uint32_t vu=0;static Touche visee;static float visee_fin=-1;
+ if(voiture_touchee){visee=*voiture_touchee;visee_fin=horloge+.5f;voiture_touchee.reset();}
+ if(conf.TireBurst<.5f||conf.TireSmoke<.5f||conf.Volumetrics<.5f)return;
+ if(horloge<visee_fin&&appel<bool>("ENTITY::DOES_ENTITY_EXIST",visee.entite).value_or(false))pneu_creve({visee.entite,2},visee.pos);
+ if(en_voiture&&vehicule.valid())pneu_creve({vehicule,2},{});
+ if(rang>=file.size()){if(vu==autour.numero)return;vu=autour.numero;rang=0;file.clear();for(auto&q:autour.liste)if(q.genre==2&&len(q.pos-autour.centre)<70)file.push_back(q);}
+ for(int k=0;k<5&&rang<file.size();k++,rang++)if(appel<bool>("ENTITY::DOES_ENTITY_EXIST",file[rang].e).value_or(false))pneu_creve(file[rang],{});}
+
 void effacer_feux(){if(!(conf.RemoveFireFx>1.5f||(conf.RemoveFireFx>.5f&&conf.Volumetrics>.5f&&boom::dlss::pret)))return;
  for(auto&b:brasiers)for(auto&f:b.flammes)fais("GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE",v3(f.pos),3.5f);}
 
@@ -517,6 +662,8 @@ void larguer(Frappe&f,std::optional<V> moi){
  V axe{1,0,0};if(moi){V d=f.pos-*moi;d.z=0;if(len(d)>2)axe=d*(1/len(d));}f.axe=axe;V cote{-axe.y,axe.x,0};
  for(int i=0;i<f.nb;i++){V p=f.pos+axe*((i-(f.nb-1)*.5f)*conf.BombSpacing)+cote*(f.nb>1?3.5f*std::sin(i*2.4f):0);
   auto z=sol(p);p.z=z&&std::abs(*z-f.pos.z)<40?*z:f.pos.z;f.impact[i]=p;f.quand[i]=conf.FallTime+i*conf.BombInterval;f.style[i]=style_au_hasard();}
+ // au large, chaque bombe souleve une colonne d'eau (une frappe partage un volume : tout dans l'eau, ou rien)
+ if(conf.WaterBlast>.5f){int n=0;for(int i=0;i<f.nb;i++)n+=sur_l_eau(f.impact[i]);f.eau=n*2>f.nb;if(f.eau){for(int i=0;i<f.nb;i++)f.style[i]=EAU;journal("frappe dans l'eau : %d bombe(s) sur %d",n,f.nb);}}
  annonce(true,2,T("Volumetriks : bombes larguées","Volumetriks: bombs away"));}
 
 void impacter(Frappe&f,int i){
@@ -607,6 +754,7 @@ void appuyer(int vk){
   else if(vk==VK_RETURN){choisir_langue(choix_langue);annonce(false,4,T("Langue : français. F3 ouvre le menu.","Language: English. F3 opens the menu."));}
   else if(vk==VK_BACK||vk==VK_ESCAPE){choix_ouvert=false;langue=0;} // redemande au prochain lancement
   return;}
+ if(vk==VK_F4&&vk!=touche_menu&&vk!=touche&&vk!=touche_annule&&menu_ouvert){menu_ouvert=false;return;} // F4 ouvre le menu de Kerosene : deux menus ouverts se partageraient les touches
  if(vk==touche_menu){menu_ouvert=!menu_ouvert;page=0;t_menu=secondes();return;}
  if(menu_ouvert){const bool haut=vk==VK_UP,bas=vk==VK_DOWN,entree=vk==VK_RETURN,retour=vk==VK_BACK||vk==VK_ESCAPE;const int sens=vk==VK_RIGHT?1:vk==VK_LEFT?-1:0;
   if(page==ecran::ACCUEIL){int l=ligne;
@@ -621,7 +769,7 @@ void appuyer(int vk){
    else if(retour)page=ecran::ACCUEIL;}
   else{int l=ligne_opt,n=ecran::NB_REGLAGES;
    if(haut)ligne_opt=(l+n-1)%n;else if(bas)ligne_opt=(l+1)%n;
-   else if(l<ecran::NB_OPTIONS&&(sens||entree))basculer(l);
+   else if(l<ecran::NB_OPTIONS&&entree)basculer(l); // pas les fleches : trop facile d'eteindre sans le voir, d'autres menus s'en servent aussi
    else if(l==ecran::NB_OPTIONS&&entree){menu_ouvert=false;annule=true;}
    else if(l==ecran::NB_OPTIONS+1&&(sens||entree))choisir_langue(langue==1?0:1);
    else if(retour||(entree&&l==n-1))page=ecran::ACCUEIL;}
@@ -633,32 +781,46 @@ int32_t VISE_CALL sur_menu(void*,vise_handle_t);
 void entree_pause(){vise::Host a=hote;if(!a.has_pause_menu())return;if(h_pause.id)(void)a.unregister_pause_entry(h_pause);h_pause={};
  if(a.register_pause_entry(T("Volumetriks : tirer sur le waypoint","Volumetriks: fire at waypoint"),sur_menu,nullptr,nullptr,&h_pause)!=VISE_OK)h_pause={};}
 
+// D'ou vient la lumiere : lue dans le jeu, ou estimee d'apres l'heure du ciel. La direction change lentement : quatre fois par seconde suffit.
+Ciel ciel;
+void lumiere(float dt){if(conf.RealSun<.5f){ciel=Ciel{};return;}
+ if(!boom::soleil::etat&&horloge>2){boom::soleil::etat=1;boom::hors_affichage([]{boom::soleil::chercher();journal(boom::soleil::etat==2?"lumiere : direction du soleil lue dans le jeu":"lumiere : version du jeu inconnue, soleil estime d'apres l'heure");});}
+ static Ciel but;static float t_lu=-1,t_dit=-1e9f;static bool pret=false,lune_dite=false;if(horloge>=t_lu){t_lu=horloge+.25f;
+  auto h=appel<float>("CLOCK::_GET_SKY_TIME_OF_DAY");if(!h||!std::isfinite(*h)||*h<0||*h>1)return;const bool lune=boom::soleil::nuit(*h);auto d=boom::soleil::lire();const bool lu=d.has_value();if(!d)d=boom::soleil::estimer(*h);
+  but=boom::soleil::ciel_de(*d,lune);if(!pret){pret=true;ciel=but;}
+  if(horloge-t_dit>120||lune!=lune_dite){t_dit=horloge;lune_dite=lune;journal("lumiere : %s a %.0f degres de haut, cap %.0f, heure du ciel %.3f (%s)",lune?"lune":"soleil",std::asin(std::clamp(d->z,-1.f,1.f))*57.3f,std::fmod(std::atan2(d->x,d->y)*57.3f+360,360.f),*h,lu?"lu":"estime");}}
+ if(pret)boom::soleil::suivre(ciel,but,dt);}
+
 void image_jeu(float dt){
  horloge+=dt;double t=secondes();if(t>t_conf){t_conf=t+1;lire_conf();}
  // premier lancement : demander la langue, quelques secondes apres le debut du jeu
  static bool demandee=false;if(!demandee&&horloge>3){demandee=true;if(langue<0){if(h_hud.id){choix_ouvert=true;t_choix=t;menu_ouvert=false;journal("choix de la langue affiche");}else langue=0;}}
  if(langue_changee.exchange(false))entree_pause();
+ // explosions coupees depuis le menu lors d'une partie precedente : le rappeler une fois, une fois en jeu
+ static float present=0;static bool rappele=false;if(!rappele&&langue>=0&&!choix_ouvert){if(joueur())present+=dt;if(present>8){rappele=true;
+  if(choix_opt[0]==0){journal("rappel : les explosions volumetriques sont coupees dans le menu");annonce(true,12,T("Volumetriks : explosions coupées. %s > Setting pour les rallumer.","Volumetriks: explosions are off. %s > Setting to turn them on."),ecran::nom_touche(touche_menu).c_str());}}}
  bool menu=false;{int32_t o=0;const vise_host_api_v1*a=hote.get();if(a->is_menu_open&&a->is_menu_open(a->ctx,&o)==VISE_OK)menu=o!=0;}
  // sans capacite "keyboard", on lit la touche soi-meme (front montant, fenetre active seulement)
  if(!h_touche.id){static bool avant[256]{};DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);bool devant=pid==GetCurrentProcessId();
-  for(int k:{int(touche),int(touche_menu),int(touche_annule),VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_RETURN,VK_BACK,VK_ESCAPE}){if(k<=0||k>255)continue;bool bas=devant&&(GetAsyncKeyState(k)&0x8000);if(bas&&!avant[k]&&!menu)appuyer(k);avant[k]=bas;}}
- if(annule.exchange(false)){bruits.clear();audio::couper();ecran::eteindre();trafic_fin=0;foyers.clear();brasiers.clear();fusils.nuages.clear();vol.vider();a_effacer.clear();if(!frappes.empty()){if(conf.MoveStreamingFocus>.5f)fais("STREAMING::CLEAR_FOCUS");frappes.clear();journal("explosions annulees et effets retires");annonce(false,3,T("Volumetriks : effets retirés","Volumetriks: effects cleared"));}}
+  for(int k:{int(touche),int(touche_menu),int(touche_annule),VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_RETURN,VK_BACK,VK_ESCAPE,VK_F4}){if(k<=0||k>255)continue;bool bas=devant&&(GetAsyncKeyState(k)&0x8000);if(bas&&!avant[k]&&!menu)appuyer(k);avant[k]=bas;}}
+ if(annule.exchange(false)){bruits.clear();audio::couper();ecran::eteindre();trafic_fin=0;foyers.clear();brasiers.clear();flaques.clear();fusils.nuages.clear();vol.vider();a_effacer.clear();if(!frappes.empty()){if(conf.MoveStreamingFocus>.5f)fais("STREAMING::CLEAR_FOCUS");frappes.clear();journal("explosions annulees et effets retires");annonce(false,3,T("Volumetriks : effets retirés","Volumetriks: effects cleared"));}}
  if(demande.exchange(false)&&conf.Enabled>.5f)demander();
  auto&m=fluidite::jeu;m.section("sons");jouer_attendus();trafic();m.section("explosions du jeu");reperer();effacer_effets();
- m.section("recensement");if((conf.FireSmoke>.5f||conf.SmokeInteraction>0)&&conf.Volumetrics>.5f)if(auto ici=joueur())autour.avancer(*ici,std::max(70.f,conf.FireSmoke>.5f?conf.FireRange:0.f));
- m.section("feux");brasier(dt);effacer_feux();m.section("obstacles");observer();m.section("pneus");pneus(dt);m.section("avion");avion(dt);m.section("tirs");tirs_armes(dt);m.section("frappes");
+ m.section("recensement");if((conf.FireSmoke>.5f||conf.HoodPop>.5f||conf.TireBurst>.5f||conf.SmokeInteraction>0)&&conf.Volumetrics>.5f)if(auto ici=joueur())autour.avancer(*ici,std::max(70.f,conf.FireSmoke>.5f?conf.FireRange:0.f));
+ m.section("feux");brasier(dt);bruler_flaques(dt);capots(dt);effacer_feux();m.section("obstacles");observer();m.section("pneus");pneus(dt);m.section("avion");avion(dt);m.section("tirs");tirs_armes(dt);eclatements();m.section("frappes");
  for(auto&f:foyers)f.age+=dt;std::erase_if(foyers,[](const jeu::Foyer&f){return f.age>f.fin;});
  if(!frappes.empty()){auto moi=joueur();for(auto&f:frappes){
    if(!f.sautee&&conf.MoveStreamingFocus>.5f)inv().invoke_void(nat::STREAMING::SET_FOCUS_POS_AND_VEL,v3(f.pos),vise::Vec3{0,0,0});
    avancer(f,dt,moi);}
   std::erase_if(frappes,[](const Frappe&f){return f.sautee&&f.age>(f.type==NUCLEAIRE?conf.NukeDuration:conf.PlumeDuration);});}
- m.section("partage");std::lock_guard g(boom::dlss::partage.mx);boom::dlss::partage.r=conf;auto&tirs=boom::dlss::partage.tirs;tirs.clear();
+ m.section("partage");lumiere(dt);std::lock_guard g(boom::dlss::partage.mx);boom::dlss::partage.r=conf;boom::dlss::partage.r.ciel=ciel;auto&tirs=boom::dlss::partage.tirs;tirs.clear();
  if(conf.Volumetrics>.5f)for(auto&f:frappes)if(f.sautee){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=f.type;t.kt=f.kt;t.relief=f.relief;
-  if(f.type==FRAPPE){t.n=f.nb;t.impact=f.impact;t.quand=f.quand;t.style=f.style;t.echelle=conf.StrikeScale;V d=f.axe*.7f+V{0,0,-.714f};t.dir=d*(1/len(d));}tirs.push_back(t);}
+  if(f.type==FRAPPE){t.n=f.nb;t.impact=f.impact;t.quand=f.quand;t.style=f.style;t.eau=f.eau;t.echelle=conf.StrikeScale;V d=f.axe*.7f+V{0,0,-.714f};t.dir=d*(1/len(d));}tirs.push_back(t);}
  for(auto&n:fusils.nuages)tirs.push_back(boom::armes::tir_de(n));
- if(conf.Volumetrics>.5f)for(auto&f:foyers){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=FRAPPE;t.n=f.n;t.impact=f.impact;t.quand=f.quand;t.style=f.style;t.dir={};t.air=f.air;t.echelle=conf.GameScale*f.taille;t.duree=f.fin;tirs.push_back(t);}
+ if(conf.Volumetrics>.5f)for(auto&f:foyers){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=FRAPPE;t.n=f.n;t.impact=f.impact;t.quand=f.quand;t.style=f.style;t.dir={};t.air=f.air;t.echelle=conf.GameScale*f.taille;t.duree=f.fin;t.sens[0]=f.rebond;t.feu[0]=f.poudre;t.teinte=f.teinte;t.eau=f.eau;tirs.push_back(t);}
  if(conf.Volumetrics>.5f)for(auto&b:brasiers){Tir t;t.id=b.id;t.pos=b.centre;t.age=b.age;t.type=BRASIER;t.dir={};t.echelle=conf.FireScale;t.duree=b.fin;
   for(auto&f:b.flammes){t.impact[t.n]=f.pos;t.quand[t.n]=f.depuis;t.n++;}tirs.push_back(t);}
+ if(conf.Volumetrics>.5f)for(auto&f:flaques){Tir t;t.id=f.id;t.pos=f.pos;t.age=f.age;t.type=BRASIER;t.flaque=true;t.dir={};t.echelle=f.taille;t.duree=f.fin;t.n=f.n;t.impact=f.point;t.quand=f.quand;tirs.push_back(t);}
  monde_jeu.souffles=souffles_de(tirs,conf);boom::dlss::partage.monde=monde_jeu;
 }
 void VISE_CALL tick(void*,double dt){if(!hote.has_natives()||!(dt>0))return;static bool dit=false;fluidite::jeu.debut();try{image_jeu(float(std::min(dt,.1)));}catch(...){if(!dit)journal("erreur cote jeu");dit=true;}
@@ -679,10 +841,10 @@ void VISE_CALL dessin_hud(void*,const vise_draw_api_v1*d){if(!d||!d->draw_rect)r
 }
 BOOL WINAPI DllMain(HMODULE h,DWORD r,LPVOID){if(r==DLL_PROCESS_ATTACH){moi_dll=h;DisableThreadLibraryCalls(h);}return TRUE;}
 VISE_PLUGIN_ENTRY(const vise_host_api_v1*host,vise_plugin_info_v1*info){
- vise::Host a(host);if(auto s=a.check();s!=VISE_OK)return s;if(hote)return VISE_ERR_ALREADY_REGISTERED;if(auto s=vise::fill_info(info,"volumetriks","5.8.0","volumetriks");s!=VISE_OK)return s;
+ vise::Host a(host);if(auto s=a.check();s!=VISE_OK)return s;if(hote)return VISE_ERR_ALREADY_REGISTERED;if(auto s=vise::fill_info(info,"volumetriks","5.13.0","volumetriks");s!=VISE_OK)return s;
  wchar_t b[1024];GetModuleFileNameW(moi_dll,b,1024);dossier=std::filesystem::path(b).parent_path();hote=a;graine^=uint32_t(GetTickCount64())*2654435761u;if(!graine)graine=1;
  if(auto s=a.register_tick(tick,nullptr,&h_tick);s!=VISE_OK){hote=vise::Host(nullptr);return s;}
- boom::dlss::plume.demarrer();journal("Volumetriks 5.8 charge");lire_options();lire_conf();
+ boom::dlss::plume.demarrer();journal("Volumetriks 5.13 charge");lire_options();lire_conf();
  carnet.remplir();carnet.lire(dossier/L"volumetriks_sols.txt");
  h_touche={};if(a.has_keyboard()&&a.register_key(sur_touche,nullptr,&h_touche)!=VISE_OK)h_touche={};
  h_hud={};if(a.has_overlay_draw()&&a.register_hud(dessin_hud,nullptr,&h_hud)!=VISE_OK)h_hud={};

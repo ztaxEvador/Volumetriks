@@ -88,7 +88,7 @@ float4 MarchNuke(float2 uv,float surfZ,float jit){
   float blanc=smoothstep(18,120,T_);float ec=max(om,.25*sqrt(sqrt(max(om,1e-4))));
   float3 albedo=w.x*lerp(float3(.42,.25,.17),float3(.74,.70,.65),blanc*(.55+.45*smoothstep(-.5,.5,(q.z-hc)/cr)))+w.y*lerp(float3(.36,.27,.19),float3(.56,.48,.40),blanc*saturate(q.z/hc))+w.z*float3(.60,.49,.35);
   float sol=.45+.55*saturate(q.z/(cr+200)),dessous=w.x*saturate(-(q.z-hc)/(cr*.6));
-  float3 lit=albedo*ciel*(float3(.55,.72,1.05)*.34*sol*(.55+.6*creux)*(1-.25*dessous)+float3(1.20,1.0,.78)*1.30*ec*(.6+.5*creux))*relief*1.12;
+  float3 lit=albedo*ciel*(Voute.rgb*.34*sol*(.55+.6*creux)*(1-.25*dessous)+Sol.rgb*float3(1.017,1,.975)*1.30*ec*(.6+.5*creux))*relief*1.12;
   float3 vers=q-feuC;
   if(chaud>.03&&w.x>.01){float nn=saturate(1.12-n),coeur=saturate(1-length(vers)/(cr*1.15));float t=chaud*(.03+2.9*nn*nn*nn+.42*coeur)*lerp(1,1.4,saturate(1-T_));
    float3 em=Incandescence(t)*lum*30*FireBrightness;lit=lit*lerp(1,.3,saturate(t))+em*w.x;}                 // le feu brille au fond des plis

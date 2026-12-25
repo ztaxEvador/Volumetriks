@@ -3,6 +3,8 @@
 #include "commun.hpp"
 #include "forme.hpp"
 #include "jeu.hpp"
+#include "accident.hpp"
+#include "soleil.hpp"
 #include "commun.hpp"
 #include "pneus.hpp"
 #include "tir.hpp"
@@ -18,13 +20,13 @@
 #include <filesystem>
 #include <fstream>
 // voiture du joueur : au volant ou non, materiau sous les roues, reponse "sur une route"
-static float cap_cam=0;static boom::V tir_vers{};static bool au_volant=false,chaussee=true;static uint32_t materiau=0;static float vitesse=0;static int sondes=0,mauvais_args=0;static uint32_t os_demandes=0;static bool tire=false,sans_os=false;static const char*groupe="group_rifle";
+static uint32_t creves200=0;static bool mer_=false;static float mer_z=0,heure_=.5f;static uint64_t veh_=9;static bool patine_av=false,patine_ar=false;static float sante_=1;static int creve_=-1,interdits=0;static float cap_cam=0;static boom::V tir_vers{};static bool au_volant=false,chaussee=true;static uint32_t materiau=0;static float vitesse=0;static int sondes=0,mauvais_args=0;static uint32_t os_demandes=0;static bool tire=false,sans_os=false;static const char*groupe="group_rifle";
 namespace nat=vise::natives;using boom::souffle_portee;using boom::souffle_vitesse;
 static int lus_relief=0,hors_relief=0;static bool sans_carte=false;
 static bool waypoint=false,terrain=true;static int genre_demande=0,chutes=0,reveils=0,pg[4],loin[4];static float vmax[4];static bool avec_joueur=false,refuse=false;static int vjoueur=0,densites=0,rotations=0,hud=0;static std::vector<uint64_t> au_sol;static float densite=-1;static int explosions=0,poussees=0,echecs=0;static float z_explosion=0,z_dern=0;
 static vise_tick_fn tick;static vise_key_fn touche;static std::unordered_map<std::string,uint64_t> noms;static std::unordered_map<uint64_t,std::string> par_hash;
-struct Active{float x,y,z;};static std::vector<Active> actives;static int effaces=0,invisibles=0;static std::vector<uint64_t> feux;
-static uint64_t MODELE=0x6C0088BE0B1440A1ull;static uint64_t arme_id=11;static boom::V impact_reel{};static bool coule_=false;static int eteints=0;static bool avion_=false,vise_=false;static boom::V av_pos{100,-800,500};static float av_cab=0,av_v=130,echelle_impact=1,sonde_v[6]{};static int au_canon=0;
+struct Active{float x,y,z;int type=-1;};static std::vector<Active> actives;static int effaces=0,invisibles=0;static std::vector<uint64_t> feux;
+static bool sol_plat=false;static int nb_feux=0;static uint64_t capot_=0;static uint64_t MODELE=0x6C0088BE0B1440A1ull;static uint64_t arme_id=11;static boom::V impact_reel{};static bool coule_=false;static int eteints=0;static bool avion_=false,vise_=false;static boom::V av_pos{100,-800,500};static float av_cab=0,av_v=130,echelle_impact=1,sonde_v[6]{};static int au_canon=0;
 // foule : beaucoup d'entites autour du joueur ; appels et projections comptes image par image
 static int foule=0,appels=0,pire_appels=0,vagues[4],par_image=0,pire_par_image=0;static std::unordered_map<uint64_t,int> partis;static std::vector<std::pair<uint64_t,int>> ordre;static int no_image=0;
 static uint64_t f32(float f){uint32_t u;memcpy(&u,&f,4);return u;}
@@ -41,7 +43,7 @@ static vise_status_t VISE_CALL resoudre(void*,vise_str_view_t n,uint64_t*h){std:
 static vise_status_t VISE_CALL natif(void*,uint64_t h,vise_native_ctx_v1*c){
  appels++;c->return_count=0;std::string n=par_hash.count(h)?par_hash[h]:"";auto un=[&](uint64_t v){c->returns[0]=v;c->return_count=1;};
  if(h==nat::FIRE::IS_EXPLOSION_IN_SPHERE){float v[4];uint32_t u=(uint32_t)c->args[1];memcpy(v,&u,4);u=(uint32_t)(c->args[1]>>32);memcpy(v+1,&u,4);u=(uint32_t)c->args[2];memcpy(v+2,&u,4);u=(uint32_t)c->args[3];memcpy(v+3,&u,4);
-  bool oui=false;for(auto&a:actives)oui|=std::hypot(a.x-v[0],a.y-v[1],a.z-v[2])<=v[3];un(oui);}
+  bool oui=false;for(auto&a:actives)oui|=(a.type<0||int(uint32_t(c->args[0]))<0||a.type==int(uint32_t(c->args[0])))&&std::hypot(a.x-v[0],a.y-v[1],a.z-v[2])<=v[3];un(oui);}
  else if(avion_&&n=="VEHICLE::IS_THIS_MODEL_A_PLANE")un(c->args[0]==MODELE);
  else if(avion_&&n=="ENTITY::GET_ENTITY_MODEL"&&c->args[0]==9)un(MODELE);
  else if(avion_&&n=="MISC::GET_MODEL_DIMENSIONS"&&c->args[0]==MODELE){float*p=(float*)(uintptr_t)c->args[1];p[0]=-5;p[1]=-7.5f;p[2]=-1.5f;p=(float*)(uintptr_t)c->args[2];p[0]=5;p[1]=7.5f;p[2]=2.5f;}
@@ -53,12 +55,14 @@ static vise_status_t VISE_CALL natif(void*,uint64_t h,vise_native_ctx_v1*c){
  else if(n=="GRAPHICS::SET_PARTICLE_FX_BULLET_IMPACT_SCALE"){uint32_t u=(uint32_t)c->args[0];memcpy(&echelle_impact,&u,4);}
  else if(n=="ENTITY::GET_ENTITY_SUBMERGED_LEVEL")un(f32(c->args[0]==200&&coule_?1.f:0.f));
  else if(n=="FIRE::STOP_ENTITY_FIRE"){if(c->arg_count!=4)mauvais_args++;eteints++;}
+ else if(n=="FIRE::GET_NUMBER_OF_FIRES_IN_RANGE"){if(c->arg_count!=3)interdits++;un(nb_feux);}
+ else if(n=="VEHICLE::IS_VEHICLE_DOOR_DAMAGED"){if(c->arg_count!=3||(uint32_t)c->args[2]!=4)interdits++;un(c->args[0]==capot_);}
  else if(n=="PLAYER::IS_PLAYER_FREE_AIMING")un(vise_);
  else if(n=="MISC::HAS_BULLET_IMPACTED_IN_AREA"){if(c->arg_count!=5)mauvais_args++;un(impact_reel.x!=0);}
  else if(n=="PED::IS_PED_IN_ANY_VEHICLE")un(au_volant&&c->args[0]==7);
  else if(n=="PED::IS_PED_SHOOTING")un(tire);
  else if(n=="ENTITY::GET_ENTITY_COORDS"&&c->args[0]==12)vec(c,1508,-799.6f,42.5f);
- else if(n=="ENTITY::GET_ENTITY_MODEL")un(c->args[0]==12?912:0);
+ else if(n=="ENTITY::GET_ENTITY_MODEL")un(c->args[0]==12?912:veh_>=20&&c->args[0]==veh_?77+veh_:0);
  else if(n=="MISC::GET_MODEL_DIMENSIONS"&&c->args[0]==912){float*p=(float*)(uintptr_t)c->args[1];p[0]=-.05f;p[1]=-.02f;p[2]=-.10f;p=(float*)(uintptr_t)c->args[2];p[0]=.75f;p[1]=.02f;p[2]=.10f;}
  else if(n=="ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS"){float v[3];uint32_t u=(uint32_t)c->args[2];memcpy(v,&u,4);u=(uint32_t)(c->args[2]>>32);memcpy(v+1,&u,4);u=(uint32_t)c->args[3];memcpy(v+2,&u,4);vec(c,1508-v[1],-799.6f+v[0],42.5f+v[2]);} // canon le long de l'axe x du modele, tourne vers +y
  else if(n=="WEAPON::GET_CURRENT_PED_WEAPON_ENTITY_INDEX"){c->returns[0]=arme_id;c->returns[1]=arme_id?1:0;c->return_count=2;}
@@ -68,20 +72,30 @@ static vise_status_t VISE_CALL natif(void*,uint64_t h,vise_native_ctx_v1*c){
  else if(n=="ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE"&&c->args[0]==11)vec(c,1508.6f,-800,43.4f);
  else if(n=="CAMERA::GET_FINAL_RENDERED_CAM_COORD")vec(c,1508,-803,44);
  else if(n=="CAMERA::GET_FINAL_RENDERED_CAM_ROT")vec(c,-.0873f,0,cap_cam);
- else if(n=="PED::GET_VEHICLE_PED_IS_USING"){c->returns[0]=9;c->returns[1]=1;c->return_count=2;}
+ else if(n=="PED::GET_VEHICLE_PED_IS_USING"){c->returns[0]=veh_;c->returns[1]=1;c->return_count=2;}
+ else if(veh_>=20&&n=="ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME"&&c->args[0]==veh_){int r=-1,i=0;for(const char*o:{"wheel_lf","wheel_rf","wheel_lr","wheel_rr","engine"}){if((uint32_t)c->args[2]==vise::game::joaat32(o))r=40+i;i++;}un(uint64_t(uint32_t(r)));}
+ else if(n=="VEHICLE::IS_VEHICLE_WHEEL_DESTROYED")interdits++; // attend une adresse : figerait le vrai jeu
+ else if(n=="ENTITY::_GET_WORLD_ROTATION_OF_ENTITY_BONE"){if(c->arg_count!=5||(uint32_t)c->args[3]!=0||(uint32_t)c->args[4]!=2)interdits++;int i=int(uint32_t(c->args[2]))-40;bool tourne=i>=0&&i<4&&(i<2?patine_av:patine_ar);vec(c,tourne?float(std::rand()%360-180):3.f,0,90);} // degres
+ else if(n=="VEHICLE::IS_VEHICLE_IN_BURNOUT")un(patine_av||patine_ar);
+ else if(n=="VEHICLE::IS_VEHICLE_TYRE_BURST"){if(c->arg_count!=4||(uint32_t)c->args[2]>7)interdits++;un(c->args[0]==veh_&&int(uint32_t(c->args[2]))==creve_||c->args[0]==200&&(creves200>>uint32_t(c->args[2])&1));}
+ else if(n=="VEHICLE::_IS_VEHICLE_ANY_TYRE_BURST"){if(c->arg_count!=2)interdits++;un(c->args[0]==200&&creves200);}
+ else if(n=="VEHICLE::GET_VEHICLE_ENGINE_HEALTH"){if(c->arg_count!=2)interdits++;un(f32(c->args[0]==veh_?sante_:1.f));}
  else if(n=="ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME"){for(const char*o:{"wheel_lf","wheel_rf","wheel_lr","wheel_rr"})if((uint32_t)c->args[2]==vise::game::joaat32(o))os_demandes++;un(sans_os&&c->args[0]==arme_id?uint64_t(uint32_t(-1)):4);}
  else if(n=="ENTITY::GET_ENTITY_FORWARD_VECTOR")vec(c,0,1,0);
  else if(n=="ENTITY::GET_ENTITY_SPEED_VECTOR")vec(c,0,c->args[0]==9?vitesse:0,0);
  else if(n=="VEHICLE::IS_VEHICLE_ON_ALL_WHEELS")un(1);
  else if(h==nat::SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE){if(c->arg_count!=8)mauvais_args++;un(77);float v[6];for(int i=0;i<2;i++){uint32_t u=(uint32_t)c->args[i*2];memcpy(v+i*3,&u,4);u=(uint32_t)(c->args[i*2]>>32);memcpy(v+i*3+1,&u,4);u=(uint32_t)c->args[i*2+1];memcpy(v+i*3+2,&u,4);}memcpy(sonde_v,v,24);boom::V d{v[3]-v[0],v[4]-v[1],v[5]-v[2]};if(boom::len(d)>100)tir_vers=d*(1/boom::len(d));}
  else if(h==nat::SHAPETEST::GET_SHAPE_TEST_RESULT_INCLUDING_MATERIAL){sondes++;if(c->arg_count!=6||c->args[0]!=77)mauvais_args++;*(int32_t*)(uintptr_t)c->args[1]=materiau!=0;{float*p=(float*)(uintptr_t)c->args[2];p[0]=1508;p[1]=-780;p[2]=42;p=(float*)(uintptr_t)c->args[3];p[0]=0;p[1]=-1;p[2]=0;}*(uint32_t*)(uintptr_t)c->args[4]=materiau;un(2);}
+ else if(mer_&&h==nat::SHAPETEST::GET_SHAPE_TEST_RESULT){*(int32_t*)(uintptr_t)c->args[1]=0;un(2);}
+ else if(sol_plat&&h==nat::SHAPETEST::GET_SHAPE_TEST_RESULT){*(int32_t*)(uintptr_t)c->args[1]=1;float*p=(float*)(uintptr_t)c->args[2];p[0]=sonde_v[0];p[1]=sonde_v[1];p[2]=42;p=(float*)(uintptr_t)c->args[3];p[0]=p[1]=0;p[2]=1;un(2);}
  else if(h==nat::PATH::IS_POINT_ON_ROAD){if(c->arg_count!=4||c->args[2]!=9)mauvais_args++;un(chaussee);}
  else if(n=="GRAPHICS::REMOVE_PARTICLE_FX_IN_RANGE"){effaces++;float v[3];uint32_t u=(uint32_t)c->args[0];memcpy(v,&u,4);u=(uint32_t)(c->args[0]>>32);memcpy(v+1,&u,4);u=(uint32_t)c->args[1];memcpy(v+2,&u,4);if(std::hypot(v[0]-1508,v[1]+798.85f,v[2]-42.56f)<.02f)au_canon++;}
  else if(n=="FIRE::IS_ENTITY_ON_FIRE")un(std::find(feux.begin(),feux.end(),c->args[0])!=feux.end());
  else if(h==nat::MAP::IS_WAYPOINT_ACTIVE)un(waypoint);
  else if(h==nat::MAP::_GET_WAYPOINT_COORDS)vec(c,1500,-800,0);
  else if(h==nat::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD){if(terrain)*(float*)(uintptr_t)c->args[2]=42.f;un(terrain);}
- else if(h==nat::WATER::GET_WATER_HEIGHT_NO_WAVES)un(0);
+ else if(n=="CLOCK::_GET_SKY_TIME_OF_DAY"){if(c->arg_count!=0)interdits++;un(f32(heure_));}
+ else if(h==nat::WATER::GET_WATER_HEIGHT_NO_WAVES||h==nat::WATER::GET_WATER_HEIGHT){if(c->arg_count!=3)interdits++;if(mer_)*(float*)(uintptr_t)c->args[2]=mer_z+(h==nat::WATER::GET_WATER_HEIGHT?.3f:0);un(mer_);}
  else if(h==nat::PATH::GET_APPROX_FLOOR_FOR_POINT){float x,y;uint32_t u=(uint32_t)c->args[0];memcpy(&x,&u,4);u=c->arg_count>1?(uint32_t)c->args[1]:(uint32_t)(c->args[0]>>32);memcpy(&y,&u,4);lus_relief++;if(std::hypot(x-1500,y+800)>9000)hors_relief++;un(f32(sans_carte&&std::hypot(x-1500,y+800)>1||std::hypot(x-1500,y+800)>1500?NAN:x>2300?212.f:12.f));} // un plateau de 200 m a l'est ; au-dela de 1500 m, hors de la carte
  else if(h==nat::PATH::GET_APPROX_HEIGHT_FOR_POINT)un(f32(20));
  else if(h==nat::FIRE::ADD_EXPLOSION){explosions++;{uint32_t u=(uint32_t)c->args[1];memcpy(&z_dern,&u,4);}if(explosions==1){uint32_t u=(uint32_t)c->args[1];memcpy(&z_explosion,&u,4);}}
@@ -132,10 +146,10 @@ static void appui(){frappe_touche(0x76);avance(.1f);}
 static void verifie(bool ok,const char*quoi){printf("%s %s\n",ok?"OK    ":"ECHEC ",quoi);if(!ok)echecs++;}
 int main(int ac,char**av){
  std::filesystem::path asi=std::filesystem::absolute(ac>1?av[1]:"out/volumetriks.asi");
- {std::ofstream o(asi.parent_path()/"volumetriks.ini");o<<"Key=F7\nMenuKey=F3\nDelay=2\nCooldown=10\nNukeCooldown=10\nGroundWait=3\nMaxSimultaneous=2\nPlumeDuration=30\nNukeDuration=40\nBombs=6\nSecondaryRings=1\nSoundVolume=0\nRemoveGameFx=2\nRemoveFireFx=2\nRemoveGunFx=2\nRemoveTireFx=2\n";}
+ {std::ofstream o(asi.parent_path()/"volumetriks.ini");o<<"Key=F7\nMenuKey=F3\nDelay=2\nCooldown=10\nNukeCooldown=10\nGroundWait=3\nPlumeDuration=30\nNukeDuration=40\nBombs=6\nSecondaryRings=1\nSoundVolume=0\nRemoveGameFx=2\nRemoveFireFx=2\nRemoveGunFx=2\nRemoveTireFx=2\n";}
  std::error_code ec;std::filesystem::copy(asi.parent_path().parent_path().parent_path()/"dist"/"volumetriks_sounds",asi.parent_path()/"volumetriks_sounds",std::filesystem::copy_options::recursive|std::filesystem::copy_options::overwrite_existing,ec);
  vise_host_api_v1 a{};a.size=sizeof a;a.abi_major=VISE_ABI_MAJOR;a.abi_minor=VISE_ABI_MINOR;a.log=journal;a.register_tick=reg_tick;a.unregister_tick=un_tick;a.query_capability=capacite;
- a.register_hud=reg_hud;a.unregister_hud=un_hud;ou_dessins=asi.parent_path();std::filesystem::remove(ou_dessins/"volumetriks_langue.txt");a.invoke_native=natif;a.resolve_native_name=resoudre;a.register_key=reg_key;a.unregister_key=un_key;
+ a.register_hud=reg_hud;a.unregister_hud=un_hud;ou_dessins=asi.parent_path();std::filesystem::remove(ou_dessins/"volumetriks_langue.txt");{std::ofstream o(ou_dessins/"volumetriks_options.txt");o<<"explosions 0\n";}a.invoke_native=natif;a.resolve_native_name=resoudre;a.register_key=reg_key;a.unregister_key=un_key;
  HMODULE m=LoadLibraryW(asi.c_str());if(!m){printf("chargement impossible %lu\n",GetLastError());return 1;}
  auto init=(vise_plugin_entry_fn)GetProcAddress(m,"vise_plugin_init");auto stop=(vise_plugin_shutdown_fn)GetProcAddress(m,"vise_plugin_shutdown");
  if(!init||!stop){printf("exports manquants\n");return 1;}vise_plugin_info_v1 info{};
@@ -145,6 +159,12 @@ int main(int ac,char**av){
  avance(3.5f);Sleep(400);image_hud("langue.txt");menu_image("m_langue.ppm");image_hud(nullptr);verifie(voit("Choose your language"),"premier lancement : le choix de la langue s'affiche");
  frappe_touche(VK_RIGHT);frappe_touche(VK_RETURN);image_hud(nullptr);
  {std::ifstream i(ou_dessins/"volumetriks_langue.txt");std::string l;i>>l;verifie(l=="en"&&!voit("Choose your language"),"anglais choisi et memorise");}
+ // explosions coupees lors d'une partie precedente : rappel, puis Entree (et elle seule) les rallume
+ {auto opt=[]{std::ifstream i(ou_dessins/"volumetriks_options.txt");std::string n;int v=-1;i>>n>>v;return n=="explosions"?v:-1;};
+  avance(9);image_hud(nullptr);verifie(voit("explosions are off")&&voit("F3 > Setting"),"explosions coupees : rappel a l'ecran au lancement");
+  frappe_touche(0x72);frappe_touche('2');frappe_touche(VK_RIGHT);frappe_touche(VK_LEFT);frappe_touche(VK_RIGHT);verifie(opt()==0,"reglages : les fleches ne changent plus une option");
+  frappe_touche(VK_RETURN);verifie(opt()==1&&dit("option \"explosions\" allumee"),"reglages : Entree change l'option, note au journal");
+  image_hud(nullptr);bool avant_=voit("Volumetric explosions");frappe_touche(VK_F4);image_hud(nullptr);verifie(avant_&&!voit("Volumetric explosions"),"F4 ferme le menu du mod");frappe_touche(VK_RETURN);verifie(opt()==1,"menu ferme : Entree ne change rien");}
  frappe_touche(0x72);Sleep(250);image_hud("menu_en.txt");verifie(voit("Atomik")&&voit("Setting")&&voit("F7: fire at waypoint")&&voit("Kaboom strike  -  6 bombs"),"menu : accueil en anglais");
  frappe_touche('2');for(int i=0;i<2;i++)frappe_touche(VK_UP);frappe_touche(VK_RIGHT);image_hud("menu_fr.txt");verifie(voit("Retirer les effets en cours")&&voit("Fumée de pneus")&&voit("Poussière de terre")&&voit("Fumée interactive"),"reglages : la ligne Langue repasse en francais");
  for(int i=0;i<4;i++)frappe_touche(VK_DOWN);frappe_touche(VK_RETURN);image_hud(nullptr);verifie(voit("NON")&&voit("Vapeur du chasseur"),"reglages : la fumee de pneus s'eteint");
@@ -161,7 +181,7 @@ int main(int ac,char**av){
  int avant=explosions;appui();avance(3);verifie(explosions==avant,"recharge : second appui ignore");
  avance(8);terrain=false;appui();avance(3);verifie(explosions==avant,"terrain absent : attente");avance(6);verifie(explosions>avant,"terrain absent : largage a l'altitude de secours");verifie(std::abs(z_dern-12.5f)<.01f,"altitude prise sur la carte, pas sur le joueur");
  terrain=true;avance(2);verifie(dit("altitude corrigee de +30.0"),"terrain charge ensuite : altitude corrigee");
- terrain=true;avance(2);avant=explosions;appui();avance(5);verifie(explosions==avant,"maximum de 2 explosions simultanees");
+ terrain=true;avance(2);avant=explosions;appui();avance(5);verifie(explosions>avant,"troisieme frappe pendant que les autres fument : acceptee");
  avance(40);
  // menu F3 : la fleche bas puis Entree choisit le nucleaire, sans tirer
  avant=explosions;frappe_touche(0x72);frappe_touche('1');frappe_touche(VK_UP);frappe_touche(VK_RETURN);frappe_touche(0x72);avance(4);verifie(explosions==avant,"menu F3 : choisir un type ne tire pas");
@@ -192,6 +212,25 @@ int main(int ac,char**av){
  actives.push_back({1350,-850,30});avance(2);verifie(compte()==2,"seconde explosion reperee pendant que la premiere dure");
  actives.clear();avance(5);actives={{1440,-780,31}};avance(2);verifie(compte()==3,"meme endroit plus tard : de nouveau reperee");
  actives={{1900,-800,30}};avance(2);verifie(compte()==3,"explosion hors de portee ignoree");
+ {int c0=int(compte());effaces=0;for(int t:{2,3,8,10,57,13,48}){actives={{1440,-780,31,t}};avance(2);}verifie(int(compte())==c0&&effaces==0,"molotov, borne d'incendie, moteur, fumigene : pas d'explosion ajoutee");
+  verifie(dit("type 57 (moteur de voiture)")&&dit("type 10 (borne d'incendie)"),"ces evenements sont nommes dans le journal");
+  actives={{1440,-780,31,2}};avance(2);actives.push_back({1441,-779,31,5});avance(1);verifie(int(compte())==c0+1&&dit("taille 0.85 (types 20)"),"une voiture qui explose dans les flammes d'une molotov est bien vue");
+  actives={{1440,-780,31,2}};avance(5);actives.push_back({1441,-779,31,38});avance(1);verifie(int(compte())==c0+2,"puis une roquette au meme endroit aussi");actives.clear();avance(20);actives={{1440,-780,31}};avance(2);actives.clear();avance(5);
+  // molotov : flaque posee au sol, qui suit les feux du jeu
+  sol_plat=true;c0=int(compte());tout.clear();interdits=0;effaces=0;nb_feux=0;actives={{1420,-790,42.2f,2}};avance(1);nb_feux=5;avance(3);
+  verifie(dit("flaque de feu volumetrique, 8 foyers")&&dit("le jeu compte 5 feu(x)")&&!dit("explosion du jeu en"),"molotov : flaque de feu, sans explosion");verifie(effaces>60,"flammes d'origine retirees tant que ca brule");
+  verifie(!interdits,"molotov : le jeu recoit exactement les valeurs attendues");
+  actives.push_back({1440,-780,42,2});avance(1);actives.push_back({1430,-770,42,2});avance(1);actives.push_back({1410,-770,42,2});avance(1);verifie(!dit("recentes, feu du jeu garde"),"quatre molotov a la fois : aucune refusee");{int k=0;size_t i=0;while((i=tout.find("flaque de feu volumetrique",i))!=std::string::npos){k++;i++;}verifie(k==4,"molotov suivantes reperees pendant que les autres brulent");}
+  actives.clear();nb_feux=0;avance(4);verifie(dit("molotov : eteinte apres"),"plus de feu dans le jeu : la flaque s'eteint");avance(8);effaces=0;avance(1);verifie(!effaces,"puis plus rien n'est retire");
+  sol_plat=false;tout.clear();avance(1);actives={{1420,-790,42.2f,2}};avance(1);verifie(dit("pas de sol dessous, feu du jeu garde"),"molotov sans sol dessous : feu du jeu garde");actives.clear();avance(3);
+  // rafale : 30 explosions encore actives a la fois, a 9 m les unes des autres au plus pres
+  tout.clear();actives.clear();for(int i=0;i<30;i++){actives.push_back({1385.f+(i%6)*11,-835.f+(i/6)*9,31,5});avance(.15f);}avance(1.2f);{int k=0;size_t i=0;while((i=tout.find("explosion du jeu en",i))!=std::string::npos){k++;i++;}printf("  rafale : %d reperees sur 30\n",k);verifie(k==30,"rafale de 30 explosions : toutes reperees, chacune une fois");}actives.clear();avance(18);
+  // armes : chacune son effet
+  tout.clear();actives={{1440,-780,31,0}};avance(1);verifie(dit("variante grenade"),"grenade : son effet");actives={{1400,-840,31,1}};avance(1);verifie(dit("variante bombe collante"),"bombe collante : son effet");
+  tout.clear();actives={{1380,-740,31,0},{1381,-740,31,5}};avance(1);verifie(!dit("variante grenade")&&dit("explosion du jeu en"),"grenade sous une voiture qui saute : effet de la voiture");actives.clear();avance(16);
+  // capot : seulement quand il passe d'intact a abime
+  avec_joueur=true;tout.clear();interdits=0;avance(4);verifie(!dit("capot arrache"),"capots intacts : rien");capot_=200;avance(3);{size_t i=tout.find("capot arrache");verifie(i!=std::string::npos&&tout.find("capot arrache",i+1)==std::string::npos,"capot arrache : un jet de vapeur, une seule fois");}
+  verifie(!interdits,"capot : le jeu recoit exactement les valeurs attendues");capot_=0;avec_joueur=false;avance(12);for(int i=0;i<3;i++){actives={{1440,-780,31}};avance(2);actives.clear();avance(5);}}
  // variantes : plusieurs differentes au fil des explosions
  {int vus=0;for(const char*s:{"classique","carburant","gerbe de terre","souffle rasant","grappe","champignon"})vus+=dit((std::string("variante ")+s).c_str());verifie(vus>=2,"les explosions du jeu changent de variante");}
  // un vehicule prend feu pres du joueur
@@ -205,10 +244,60 @@ int main(int ac,char**av){
   attendre(0x1DEA481B);verifie(dit("terrain_grass_lush, traite comme herbe"),"herbe reconnue");attendre(joaat("terrain_dirt_dry"));verifie(dit("terrain_dirt_dry, traite comme terre"),"terre jamais rencontree : nom retrouve en jeu");
   attendre(0xABCD1234);verifie(dit("0xABCD1234 inconnu, traite comme route"),"sol inconnu : jamais de poussiere");
   attendre(joaat("terrain_sand_loose"));verifie(dit("terrain_sand_loose, traite comme sable"),"sable reconnu");chaussee=false;attendre(0x259403B4);verifie(dit("0x259403B4 inconnu, traite comme sable"),"sol inconnu au milieu de la plage : sable");chaussee=true;attendre(0x58F8DA94);verifie(dit("0x58F8DA94 inconnu, traite comme sable"),"sol inconnu sur une piste de la plage : sable");avance(11);verifie(dit("sable 100 %, sols sable sable sable sable"),"les quatre roues sur le sable");avance(55);tout.clear();avance(15);verifie(!dit("pneus :"),"sol inconnu longtemps apres le sable : route");tout.clear();attendre(joaat("terrain_sand_loose"));attendre(0);verifie(dit("dernier sol connu garde (sable)"),"plage : sans materiau, le sable reste du sable");verifie(dit("ne donne pas de materiau")&&sondes>50&&!mauvais_args,"sans materiau : les fonctions du jeu recoivent le bon nombre de valeurs");effaces=0;avance(.5f);verifie(effaces>=4*10,"au volant : particules du jeu retirees autour des roues");vitesse=0;avance(.1f);effaces=0;avance(.5f);verifie(effaces==0,"a l'arret : rien n'est retire autour des roues");vitesse=15;au_volant=false;avance(1);
+  // quelles roues fument : traction, propulsion, pneu eclate
+  {tout.clear();au_volant=true;chaussee=true;materiau=joaat("road_tarmac_old");vitesse=0;veh_=20;patine_av=true;avance(14);verifie(dit("roues motrices : avant"),"traction : reconnue aux roues qui tournent");verifie(dit("gomme avant 1.00 1.00 arriere 0.00 0.00"),"traction : la fumee sort des roues avant seulement");
+   tout.clear();creve_=0;avance(12);verifie(dit("pneus eclates : 0 -> avant 1 0, arriere 0 0"),"pneu avant gauche eclate : vu");verifie(dit("gomme avant 0.00 1.00 arriere 0.00 0.00"),"pneu eclate : il ne fume plus, l'autre continue");
+   tout.clear();creve_=-1;veh_=21;patine_av=false;patine_ar=true;avance(14);verifie(dit("roues motrices : arriere")&&dit("gomme avant 0.00 0.00 arriere 1.00 1.00"),"propulsion : la fumee sort des roues arriere");
+   tout.clear();creve_=5;avance(12);verifie(dit("gomme avant 0.00 0.00 arriere 1.00 0.00"),"pneu arriere droit eclate : il ne fume plus");
+   tout.clear();creve_=-1;avance(1);verifie(dit("pneus eclates : aucun"),"pneu repare : vu");veh_=22;patine_av=true;avance(14);verifie(dit("roues motrices : les quatre")&&dit("gomme avant 1.00 1.00 arriere 1.00 1.00"),"quatre roues motrices : elles fument toutes");
+   tout.clear();veh_=20;patine_ar=false;avance(1);verifie(!dit("roues motrices"),"modele deja vu : ses roues motrices sont retenues");verifie(!interdits,"roues : le jeu recoit exactement les valeurs attendues");patine_av=false;veh_=9;au_volant=false;avance(22);tout.clear();}
+  // pneus qui eclatent
+  {bool av=avec_joueur;avec_joueur=true;tout.clear();interdits=0;auto nb=[]{int n=0;size_t i=0;while((i=tout.find("pneu eclate :",i))!=std::string::npos){n++;i++;}return n;};
+   avance(4);verifie(nb()==0,"pneus intacts : rien");creves200=2;avance(2);verifie(nb()==1&&dit("roue 1"),"pneu creve : un eclatement, une seule fois");creves200=2|16;avance(2);verifie(nb()==2&&dit("roue 4"),"deuxieme pneu : un autre eclatement");
+   creves200=0;avance(2);creves200=2;avance(2);verifie(nb()==3,"pneu change puis creve : de nouveau");verifie(!interdits,"pneus : le jeu recoit les valeurs attendues");
+   avec_joueur=false;avance(20);tout.clear();avec_joueur=true;avance(4);verifie(nb()==0,"voiture deja crevee quand on arrive : rien");creves200=0;avance(2);avec_joueur=av;}
+  // explosions dans l'eau
+  {bool av=avec_joueur;avec_joueur=false;tout.clear();interdits=0;actives.clear();avance(35);tout.clear();mer_=true;mer_z=32;
+   actives={{1440,-780,31,0}};avance(1);verifie(dit("variante gerbe d'eau, dans l'eau"),"grenade sous l'eau : gerbe");
+   actives.clear();avance(4);tout.clear();actives={{1440,-780,31.8f,5}};avance(1);verifie(dit("dans l'eau")&&!dit("gerbe d'eau"),"voiture a flot : boule de feu, pas de gerbe");
+   actives.clear();avance(4);tout.clear();mer_z=45;actives={{1440,-780,31,5}};avance(1);verifie(dit("variante gerbe d'eau"),"voiture coulee : gerbe");
+   actives.clear();avance(4);tout.clear();mer_z=20;actives={{1440,-780,31,0}};avance(1);verifie(dit("en l'air")&&!dit("dans l'eau"),"au-dessus de la mer, loin de l'eau : en l'air");
+   actives.clear();avance(20);tout.clear();mer_z=44;appui();avance(8);verifie(dit("frappe dans l'eau"),"frappe aerienne en mer : colonnes d'eau");
+   mer_=false;avance(20);tout.clear();appui();avance(8);verifie(dit("detonation")&&!dit("frappe dans l'eau"),"frappe a terre : inchangee");verifie(!interdits,"eau et heure : bons arguments");avance(40);avec_joueur=av;}
+  // lumiere
+  {using namespace boom;using namespace boom::soleil;V a=estimer(.27f),m=estimer(.5f),s=estimer(.73f),l=estimer(0.f);verifie(a.x>.8f&&a.z<.2f&&m.z>.9f&&m.y<0&&s.x<-.8f&&s.z<.2f&&l.z>.9f,"soleil estime : est le matin, haut a midi, ouest le soir");
+   Ciel mi=ciel_de(m,false),so=ciel_de(s,false),nu=ciel_de(l,true);verifie(so.soleil.z<mi.soleil.z*.7f&&nu.soleil.z>nu.soleil.x&&std::abs(len(so.dir)-1)<.001f,"couleurs : orangee le soir, froide sous la lune");
+   Ciel c=mi;for(int i=0;i<300;i++)suivre(c,so,1/30.f);verifie(len(c.dir-so.dir)<.01f,"passage en douceur");verifie(!valider({0,0,0})&&!valider({3,0,0})&&!valider({NAN,0,1})&&valider({0,.6f,-.8f})->z>0,"direction invalide refusee");
+   heure_=.9f;tout.clear();avance(1);verifie(dit("lumiere : lune"),"la nuit : lune");heure_=.5f;
+   chercher();verifie(etat==3&&!lire(),"autre programme : rien n'est lu");
+   if(auto*im=getenv("IMAGE_JEU")){HMODULE h=LoadLibraryExA(im,nullptr,DONT_RESOLVE_DLL_REFERENCES);DWORD anc;float*v=(float*)((uint8_t*)h+LUMIERE);verifie(h&&VirtualProtect(v,16,PAGE_READWRITE,&anc),"image du jeu chargee");
+    double t0=double(GetTickCount64());chercher();v[0]=.6f;v[1]=0;v[2]=.8f;auto d=lire();verifie(etat==2&&d&&std::abs(d->x-.6f)<1e-5f&&std::abs(d->z-.8f)<1e-5f,"direction lue dans la vraie image du jeu");printf("  recherche : %.0f ms\n",double(GetTickCount64())-t0);FreeLibrary(h);}}
+  // accidents : la detection seule, a 30 puis 60 images par seconde
+  {using namespace boom;using namespace boom::accident;for(float ips:{30.f,60.f}){float dt=1/ips;auto jouer=[&](auto vit,float duree,bool excuse=false,float saut=0){Detecteur d;std::vector<Choc> r;V p{100,200,5};float t=0;for(;t<duree;t+=dt){V v=vit(t);p=p+v*dt;if(saut>0&&t>1&&t<1+dt)p.x+=saut;if(auto k=d.voir(dt,{p,{1,0,0},{0,1,0},.9f,2.2f},v,excuse))r.push_back(*k);}return r;};
+    auto mur=jouer([](float t){return V{0,t<1?20.f:t<1.07f?20-(t-1)*310:-1.7f,0};},3);verifie(mur.size()==1&&mur[0].cote==1&&mur[0].force>19&&mur[0].force<24&&mur[0].sens.y<-.99f,"mur de face a 72 km/h : un seul choc, devant");
+    verifie(std::abs(mur.empty()?0:mur[0].ou.x-100)<.1f,"mur de face : point touche au milieu du pare-chocs");
+    auto flanc=jouer([](float t){return V{t<1?0.f:6.f*std::exp(-(t-1)*2),15,0};},3);verifie(flanc.size()==1&&flanc[0].cote==0&&flanc[0].sens.x>.99f,"percute par la gauche : choc sur le flanc");
+    auto arr=jouer([](float t){return V{0,t<1?3.f:11.f,0};},3);verifie(arr.size()==1&&arr[0].cote==-1,"percute par l'arriere : choc derriere");
+    verifie(jouer([](float t){return V{0,std::max(0.f,40-t*15),0};},4).empty(),"freinage a fond : pas un accident");
+    verifie(jouer([](float t){return V{30*std::sin(t*.5f),30*std::cos(t*.5f),0};},6).empty(),"virage a fond : pas un accident");
+    verifie(jouer([](float t){return V{0,20,t<1?-9.f:0.f};},3).empty(),"retomber d'un saut : pas un accident");
+    verifie(jouer([](float t){return V{0,t<1?20.f:0.f,0};},3,false,300).empty(),"voiture replacee ailleurs par le jeu : pas un accident");
+    verifie(jouer([](float t){return V{t<1?0.f:12.f,0,0};},3,true).empty(),"poussee par une explosion : pas un accident");}
+   Radiateur r;r.choc({{},{0,-1,0},20,1},true);float d0=r.debit();for(int i=0;i<200;i++)r.avancer(.1f);float d1=r.debit();for(int i=0;i<600;i++)r.avancer(.1f);verifie(d0>.9f&&d1>.3f&&d1<d0&&r.debit()==0,"radiateur : fort jet, puis il se vide");
+   r={};r.choc({{},{0,1,0},20,-1},true);verifie(r.debit()==0,"choc arriere, moteur devant : radiateur intact");}
+  // puis dans le jeu simule
+  {tout.clear();interdits=0;au_volant=true;veh_=9;vitesse=0;avance(3);vitesse=16;avance(4);tout.clear();vitesse=0;avance(1);verifie(dit("accident : 58 km/h perdus, touche devant"),"accident en jeu : nuage au point de choc");
+   size_t i=tout.find("accident :");verifie(i!=std::string::npos&&tout.find("accident :",i+1)==std::string::npos&&dit("radiateur"),"accident : un seul nuage, radiateur creve");verifie(!interdits,"accident : aucune valeur inattendue donnee au jeu");au_volant=false;avance(70);}
+  // moteur abime
+  {tout.clear();au_volant=true;vitesse=0;veh_=23;avance(3);verifie(dit("moteur : sante 1.00, fumee 0 %"),"moteur neuf : pas de fumee");
+   tout.clear();sante_=.45f;effaces=0;avance(3);verifie(dit("moteur : sante 0.45, fumee")&&!dit("fumee 0 %")&&dit("noirceur 0 %")&&dit("sortie engine"),"moteur touche : vapeur claire");
+   tout.clear();sante_=.05f;avance(2);verifie(dit("fumee 100 %")&&dit("noirceur 100"),"moteur presque mort : fumee noire");au_volant=false;tout.clear();sante_=.2f;avance(2);verifie(dit("moteur : sante 0.20"),"a pied : la voiture quittee continue de fumer");
+   sante_=1;veh_=9;avance(24);tout.clear();verifie(!interdits,"moteur : le jeu recoit exactement les valeurs attendues");}
+  {using boom::pneus::panne;verifie(panne(1).debit==0&&panne(.6f).debit==0&&panne(.5f).debit>.3f&&panne(.5f).suie==0&&panne(0).debit==1&&panne(0).suie==1&&panne(1000).debit==0&&panne(NAN).debit==0,"moteur : vapeur puis fumee noire selon les degats");}
   // avion
-  {tout.clear();au_volant=true;avion_=true;auto voler=[&](float s_,float w){for(int i=0;i<int(s_*30+.5f);i++){av_cab+=w/30;av_pos=av_pos+boom::V{0,std::cos(av_cab),std::sin(av_cab)}*(av_v/30);avance(1/30.f);}};
+  {veh_=23;au_volant=true;avance(.3f);veh_=9;tout.clear();avion_=true;auto voler=[&](float s_,float w){for(int i=0;i<int(s_*30+.5f);i++){av_cab+=w/30;av_pos=av_pos+boom::V{0,std::cos(av_cab),std::sin(av_cab)}*(av_v/30);avance(1/30.f);}};
    voler(3,0);verifie(dit("aile mesuree sur le modele")&&dit("bord d'attaque 0.")&&dit("hauteur 0.3 a 0.3"),"avion : l'aile est mesuree sur le modele");voler(8,0);verifie(dit("condensation 0 %"),"avion en palier : pas de condensation");
-   tout.clear();voler(1.5f,.42f);voler(9,0);verifie(dit("condensation 100 %")||dit("condensation 9"),"avion cabre : condensation");tout.clear();av_v=30;voler(10,.42f);verifie(!dit("condensation 1"),"avion lent : pas de condensation");av_v=130;au_volant=false;avance(3);tout.clear();MODELE=913;au_volant=true;voler(12,.42f);verifie(dit("pas un avion de chasse")&&!dit("condensation 1")&&!dit("condensation 9"),"avion civil : pas de condensation");au_volant=false;avion_=false;avance(3);}
+   tout.clear();voler(1.5f,.42f);voler(9,0);verifie(dit("condensation 100 %")||dit("condensation 9"),"avion cabre : condensation");verifie(!dit("accident :"),"avion en virage serre : pas un accident");tout.clear();av_v=30;voler(10,.42f);verifie(!dit("condensation 1"),"avion lent : pas de condensation");av_v=130;au_volant=false;avance(3);tout.clear();MODELE=913;au_volant=true;voler(12,.42f);verifie(dit("pas un avion de chasse")&&!dit("condensation 1")&&!dit("condensation 9"),"avion civil : pas de condensation");au_volant=false;avion_=false;avance(3);}
   // tirs
   tout.clear();effaces=0;materiau=joaat("concrete");tire=true;avance(1);tire=false;verifie(dit("arme : canon gun_muzzle")&&dit("famille group_rifle"),"arme reconnue");verifie(dit("premier tir : canon a"),"tir repere");verifie(effaces>10,"particules du tir retirees");
   {bool droit=true;for(float a:{0.f,1.5708f,3.1416f,-2.f}){cap_cam=a;avance(1);tir_vers={};tire=true;avance(.3f);tire=false;droit&=boom::len(tir_vers-boom::V{-std::sin(a)*.9962f,std::cos(a)*.9962f,-.0872f})<.01f;}cap_cam=0;verifie(droit,"tir : la balle suit la visee dans toutes les directions, vers le sol aussi");}
@@ -231,6 +320,10 @@ int main(int ac,char**av){
   e.sol.fill(TERRE);q=emettre(e);verifie(q.glisse[2]==0&&q.terre[2]>1&&q.terre[0]>0,"glissade sur la terre : poussiere, pas de gomme");e.vitesse={0,20,0};q=emettre(e);verifie(q.terre[3]>.6f&&q.terre[0]<q.terre[3],"tout droit sur la terre : poussiere, plus a l'arriere");
   e.sol[2]=ROUTE;q=emettre(e);verifie(q.terre[2]==0&&q.terre[3]>.6f,"une roue sur le bitume, l'autre sur le bas-cote");e.sol[2]=TERRE;e.pluie=1;verifie(emettre(e).terre[3]<.15f,"sous la pluie : presque plus de poussiere");e.pluie=0;e.air=1;verifie(!emettre(e).active(),"en l'air : rien");
   e.air=0;e.sol.fill(ROUTE);e.vitesse={};e.burnout=true;verifie(emettre(e).glisse[3]==1,"burnout sur place : fumee pleine");
+  {e.motrices=1;q=emettre(e);bool av=q.glisse[0]==1&&q.glisse[2]==0&&q.jets[0]>.5f&&q.jets[2]==0;e.vitesse={9,9,0};e.burnout=false;q=emettre(e);verifie(av&&q.glisse[2]>.9f&&q.glisse[0]==0,"traction : patinage a l'avant, derapage a l'arriere");e.motrices=2;
+   e.creve={true,true,true,true};q=emettre(e);bool rien=!q.active()&&q.jets[2]==0;e.sol.fill(BETON);rien&=!emettre(e).active();e.sol.fill(TERRE);q=emettre(e);verifie(rien&&q.glisse[2]==0&&q.terre[2]>0,"jantes nues : rien sur le dur, la terre vole encore");e.creve={};e.sol.fill(ROUTE);e.vitesse={};e.burnout=true;
+   Motrices mo;auto lire=[&](float av_,float ar_,bool deg){std::array<std::optional<boom::V>,4> r;float u=deg?57.29578f:1;for(int i=0;i<4;i++)r[i]=boom::V{std::remainder(i<2?av_:ar_,6.2831853f)*u,.02f*u,1.57f*u};return mo.voir(r);};
+   bool ok_=true;for(bool deg:{false,true}){mo={};for(int i=0;i<12;i++)lire(i*1.1f,.05f*i,deg);ok_&=mo.etat==1;mo={};for(int i=0;i<12;i++)lire(0,i*2.7f,deg);ok_&=mo.etat==2;for(int i=0;i<12;i++)lire(.1f*i,.1f*i,deg);ok_&=mo.etat==2;mo={};for(int i=0;i<60;i++)lire(i*(i/10%2?1.3f:.02f),i*1.7f,deg);ok_&=mo.etat==3;}verifie(ok_,"roues motrices : radians ou degres, une roue qui roule doucement ne compte pas");}
   { // ce que les pneus projettent, selon la surface
    e.burnout=false;e.pluie=0;e.vitesse={9,9,0};e.sol.fill(BETON);auto b=emettre(e);verifie(b.nature[2]==N_BETON&&b.glisse[2]>.5f&&b.terre[2]>0&&b.terre[2]<.3f,"beton : gomme et voile pale");
    e.sol.fill(ROUTE);b=emettre(e);verifie(b.nature[2]==GOMME&&b.terre[2]==0&&b.jets[2]>.3f&&b.jets[0]==0,"bitume : miettes de gomme a l'arriere seulement");

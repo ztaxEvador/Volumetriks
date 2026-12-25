@@ -29,7 +29,7 @@ struct alignas(16) Const{ // memes champs, dans le meme ordre, que le cbuffer de
  F3 CamPos;float DepthA;F3 CamRight;float Fx;F3 CamUp;float Fy;F3 CamFwd;float DepthB;
  float LowW,LowH,FullW,FullH;F3 LightDir;float ShadowStrength;float Image,Debug,NImp,NEtin;float Zone[4];float BombDir[4];
  F3 GridN;float Air;float Shift[4];float Nk0[4];float Nk1[4];float Imp[NB_BOMBES][4];Bombe Bo[NB_BOMBES];Jet Je[NB_JETS];Etincelle Et[NB_ETINCELLES];
- float NObs,NSouf,Force,SolGrille;float Obs[NB_OBSTACLES*4][4];float Souf[NB_SOUFFLES][4];float SoufV[NB_SOUFFLES][4];};
+ float NObs,NSouf,Force,SolGrille;float Obs[NB_OBSTACLES*4][4];float Souf[NB_SOUFFLES][4];float SoufV[NB_SOUFFLES][4];float Sol[4],Voute[4],Pous[4];};
 static_assert(sizeof(Bombe)==48&&sizeof(Jet)==48&&sizeof(Etincelle)==32);
 // repere local d'une grille : origine fixe au sol, x dans l'axe de la frappe
 struct Repere{V o{},x{1,0,0},y{0,1,0};V vec(V v)const{return{dot(v,x),dot(v,y),v.z};}V loc(V p)const{return vec(p-o);}
@@ -37,7 +37,7 @@ struct Repere{V o{},x{1,0,0},y{0,1,0};V vec(V v)const{return{dot(v,x),dot(v,y),v
 struct Grille{Repere re;int nx=0,ny=0,nz=0;float h=1;bool air=false;V origine()const{return{-nx*h*.5f,-ny*h*.5f,air?-nz*h*.5f:-2*h};}}; // en l'air : centree
 // La grille est taillee pour l'effet : assez fine pour la boule de feu, assez large pour tout contenir.
 inline Grille grille_de(const Tir&t,const Reglages&g){Grille d;d.re.o=t.pos;
- if(t.type==TIR){d.air=true;d.nx=d.ny=d.nz=t.touche?48:64;d.h=t.touche?.056f:.034f;return d;}
+ if(t.type==TIR){d.air=true;d.nx=d.ny=d.nz=t.touche?48:64;d.h=t.pneu?.072f:t.touche?.056f:.034f;return d;}
  if(t.type==BRASIER){d.nx=d.ny=64;d.nz=128;d.h=.175f*t.echelle*2;return d;}
  float R=g.FireballRadius*t.echelle*g.PlumeScale;bool frappe=dot(t.dir,t.dir)>.5f;
  if(!frappe){d.air=t.air;d.nx=d.ny=d.nz=80;d.h=R/10.5f;return d;}
@@ -47,11 +47,12 @@ inline Grille grille_de(const Tir&t,const Reglages&g){Grille d;d.re.o=t.pos;
 struct Zone{float x0=1e9f,y0=1e9f,x1=-1e9f,y1=-1e9f;bool vide()const{return x1<=x0||y1<=y0;} // en fractions de l'image, 0 a 1
  void unir(const Zone&o){x0=std::min(x0,o.x0);y0=std::min(y0,o.y0);x1=std::max(x1,o.x1);y1=std::max(y1,o.y1);}
  void borner(){x0=std::max(x0,0.f);y0=std::max(y0,0.f);x1=std::min(x1,1.f);y1=std::min(y1,1.f);}};
-inline constexpr int NB_VOLUMES=14;
-// mailles de fluide en memoire au plus (28 octets chacune, plus un jeu de textures de travail par taille) :
-// au-dela, les effets les plus lointains et les plus anciens ne sont plus dessines. Sans cette limite, une
-// rafale sature la carte. "plafond" baisse encore quand la memoire video est presque pleine (dlss.hpp).
-inline constexpr size_t BUDGET=2500000;
+inline constexpr int NB_VOLUMES=72; // emplacements ; en pratique c'est la memoire video qui decide (marge)
+// Mailles de fluide en memoire (28,3 octets chacune, plus un jeu de textures de travail par taille). Leur nombre n'est
+// borne que par la memoire video encore libre, relevee en cours de jeu (dlss.hpp, Moteur::marge) : quand elle manque,
+// les effets les plus lointains et les plus anciens laissent leur place. DEPART : avant le premier releve.
+// MINIMUM : garde quoi qu'il arrive (deux explosions). REPOS : textures inutilisees gardees pour la suite.
+inline constexpr size_t DEPART=2500000,MINIMUM=1125000,REPOS=2500000;inline constexpr int64_t OCTETS=29;
 struct Tex{ComPtr<ID3D12Resource> r;D3D12_RESOURCE_STATES s{};DXGI_FORMAT f{};bool d3=false;};
 // Creer ou detruire une texture prend plusieurs millisecondes (bien plus si la memoire video est pleine) :
 // jamais sur le fil d'affichage. "travaux" compte les fils en cours, a attendre avant de decharger le greffon.
@@ -64,14 +65,18 @@ struct Moteur{
  enum{NOISE,CHOU,LOW,LOWZ,COPIE,NS};
  enum{VEL,ADV,CURL,FORCED,DIV,PA,MA,MB,PRED,OCC,LIGHT,NV};
  enum Pass{Noise,Chou,Ambient,Debut,Advect,Curl,Confine,Diverge,Clear1,Rouge,Noir,Project,Predict,Transport,OccFine,Light,BoomCS,NukeCS,FeuCS,Compose,ComposeOut,NP};
- static constexpr UINT RING=16,PAR=2304,CBT=(sizeof(Const)+255)&~255u,PAS_CB=CBT*(NB_VOLUMES*2+1),MAX_PAS=2,MAX_PETITS=9;
+ static constexpr UINT RING=16,PAR=4864,CBT=(sizeof(Const)+255)&~255u,PAS_CB=CBT*(NB_VOLUMES+12+9+1),MAX_PAS=12,MAX_PETITS=9;
  struct Vol{uint64_t id=0;Tex t[NV];Grille gr;int tx=0,ty=0,tz=0;bool mPing=false,neuf=true;float simAge=0,demande=-1;V ancre;};
  static constexpr int DURABLES[]={VEL,MA,MB,PA,OCC,LIGHT},TEMPS[]={ADV,CURL,FORCED,DIV,PRED};
  // textures qui ne servent que pendant un pas : un seul jeu pour tous les volumes de meme taille
  struct Brouillon{int x=0,y=0,z=0;Tex t[5];};std::vector<Brouillon> brouillons;
- struct Commande{int x,y,z;Tex t[NV];HRESULT hr=S_OK;std::atomic<bool> finie{false};int age=0;};std::shared_ptr<Commande> commande;uint32_t refus=0;
+ struct Commande{int x,y,z;bool travail=true; /* avec les textures de travail */Tex t[NV];HRESULT hr=S_OK;std::atomic<bool> finie{false};int age=0;};std::shared_ptr<Commande> commande;uint32_t refus=0;
  bool synchrone=false; // banc d'essai : attendre les textures pour des images toujours identiques
- std::atomic<size_t> plafond{BUDGET};
+ std::atomic<size_t> plafond{DEPART},tenues{0};std::atomic<bool> serre{false};std::atomic<int> montres{0}; // mailles permises, mailles en memoire ; memoire presque pleine ; volumes a l'image
+ // "libre" : memoire video encore disponible ; "garder" : ce qu'on laisse au jeu (octets). Au-dessus, les volumes peuvent
+ // s'ajouter ; juste en dessous, plus aucun de plus ; nettement en dessous, on en rend.
+ void marge(int64_t libre,int64_t garder){int64_t t=int64_t(tenues.load()),a=libre>garder?(libre-garder)/OCTETS:libre>garder*2/3?0:(libre-garder*2/3)/OCTETS;
+  plafond=size_t(std::max(int64_t(MINIMUM),t+a));serre=a<=0||serre&&libre<garder*3/2;}
  ComPtr<ID3D12Device> dev;ComPtr<ID3D12RootSignature> rs;ComPtr<ID3D12PipelineState> pso[NP];
  ComPtr<ID3D12DescriptorHeap> heap;UINT inc=0,ring=0,pos=0;ComPtr<ID3D12Resource> cb;uint8_t* map=nullptr;
  std::vector<std::pair<int,ComPtr<ID3D12Resource>>> tombe;Tex sh[NS];Vol vol[NB_VOLUMES];Tex ambiante;uint32_t mesure=0;bool mesure_faite=false;
@@ -109,19 +114,25 @@ struct Moteur{
    c.push_back({v,t,note});}
   std::sort(c.begin(),c.end(),[](const C&a,const C&b){return a.note<b.note;});
   size_t total=0;std::vector<Vol*> pris;for(auto&x:c){Grille d=x.v->gr.nx?x.v->gr:grille_de(*x.t,g);size_t n=mailles(d.nx,d.ny,d.nz);if(total+n<=plafond){total+=n;pris.push_back(x.v);}}
+  // memoire pleine : un nouvel effet reprend les textures de celui qu'il remplace, sans rien creer ni detruire
+  for(auto&x:c){Vol&p=*x.v;if(p.tx||std::find(pris.begin(),pris.end(),&p)==pris.end())continue;Grille d=grille_de(*x.t,g);
+   for(auto&v:vol)if(&v!=&p&&v.id&&v.tx==d.nx&&v.ty==d.ny&&v.tz==d.nz&&std::find(pris.begin(),pris.end(),&v)==pris.end()&&std::any_of(c.begin(),c.end(),[&](const C&k){return k.v==&v;})){
+    for(int i:DURABLES)p.t[i]=std::move(v.t[i]);p.tx=v.tx;p.ty=v.ty;p.tz=v.tz;v.tx=v.ty=v.tz=0;v.gr={};v.neuf=true;v.demande=-1;break;}}
   auto garde=[&](Vol*v){return std::find(pris.begin(),pris.end(),v)!=pris.end();};
   // les textures des emplacements libres servent de reserve tant qu'il reste de la place
-  for(auto&v:vol){if(garde(&v))continue;if(v.id){liberer(v);continue;}if(!v.tx)continue;size_t n=mailles(v.tx,v.ty,v.tz);if(total+n<=plafond)total+=n;else liberer(v);}
+  size_t repos=0;for(auto&v:vol){if(garde(&v))continue;if(v.id){if(v.tx)liberer(v);v.gr={};v.neuf=true;v.demande=-1;continue;}if(!v.tx)continue;size_t n=mailles(v.tx,v.ty,v.tz);if(total+n<=plafond&&repos+n<=(serre?REPOS/2:REPOS)){total+=n;repos+=n;}else liberer(v);}
+  {size_t n=0;for(auto&v:vol)n+=mailles(v.tx,v.ty,v.tz);tenues=n;montres=int(pris.size());}
   for(size_t i=0;i<brouillons.size();){auto&b=brouillons[i];bool sert=false;for(auto&v:vol)sert|=v.tx==b.x&&v.ty==b.y&&v.tz==b.z;if(sert){i++;continue;}for(auto&t:b.t)jeter(t);brouillons.erase(brouillons.begin()+i);}
   std::erase_if(liste,[&](auto&p){return p.second->type!=NUCLEAIRE&&!garde(p.first);});}
  Brouillon*brouillon(int x,int y,int z){for(auto&b:brouillons)if(b.x==x&&b.y==y&&b.z==z)return&b;return nullptr;}
  static void fabriquer(ID3D12Device*dev,Commande&k){const auto q=DXGI_FORMAT_R16G16B16A16_FLOAT,r=DXGI_FORMAT_R16_FLOAT;auto f=[&](int i,DXGI_FORMAT ft,int d){if(SUCCEEDED(k.hr))k.hr=creer(dev,k.t[i],ft,k.x/d,k.y/d,k.z/d);};
-  for(int i:{VEL,ADV,CURL,FORCED,MA,MB,PRED})f(i,q,1);f(DIV,r,1);f(PA,DXGI_FORMAT_R32_FLOAT,1);f(OCC,DXGI_FORMAT_R8_UNORM,8);f(LIGHT,r,2);k.finie=true;}
+  for(int i:{VEL,MA,MB})f(i,q,1);if(k.travail){for(int i:{ADV,CURL,FORCED,PRED})f(i,q,1);f(DIV,r,1);}f(PA,DXGI_FORMAT_R32_FLOAT,1);f(OCC,DXGI_FORMAT_R8_UNORM,8);f(LIGHT,r,2);k.finie=true;}
  // Textures d'une grille, gardees tant que la taille ne change pas. Faux : pas encore pretes, redemander a l'image suivante.
  bool allouer(Vol&v){auto&d=v.gr;if(v.t[VEL].r&&v.tx==d.nx&&v.ty==d.ny&&v.tz==d.nz)return true;
-  if(!commande){if(image<refus)return false;commande=std::make_shared<Commande>();commande->x=d.nx;commande->y=d.ny;commande->z=d.nz;if(synchrone)fabriquer(dev.Get(),*commande);else hors_affichage([d_=dev,k=commande]{fabriquer(d_.Get(),*k);});}
+  if(!commande){if(image<refus)return false;commande=std::make_shared<Commande>();commande->x=d.nx;commande->y=d.ny;commande->z=d.nz;commande->travail=!brouillon(d.nx,d.ny,d.nz);if(synchrone)fabriquer(dev.Get(),*commande);else hors_affichage([d_=dev,k=commande]{fabriquer(d_.Get(),*k);});}
   if(!commande->finie)return false;if(FAILED(commande->hr)){commande.reset();refus=image+120;return false;} // plus de memoire : nouvel essai dans deux secondes
   if(commande->x!=d.nx||commande->y!=d.ny||commande->z!=d.nz)return false;
+  if(!commande->travail&&!brouillon(d.nx,d.ny,d.nz)){hors_affichage([k=std::move(commande)]{});commande.reset();return false;} // les textures de travail ont ete rendues entre-temps
   for(int i:DURABLES){jeter(v.t[i]);v.t[i]=std::move(commande->t[i]);}
   if(!brouillon(d.nx,d.ny,d.nz)){Brouillon b;b.x=d.nx;b.y=d.ny;b.z=d.nz;for(int i=0;i<5;i++)b.t[i]=std::move(commande->t[TEMPS[i]]);brouillons.push_back(std::move(b));}
   if(!synchrone)hors_affichage([k=std::move(commande)]{});commande.reset();v.tx=d.nx;v.ty=d.ny;v.tz=d.nz;return true;}
@@ -193,13 +204,13 @@ struct Moteur{
  bool prepare(const std::vector<Tir>&tirs,UINT W,UINT H_,const Reglages&g,DXGI_FORMAT copie){
   menage(tombe);if(commande&&commande->finie&&++commande->age>30){hors_affichage([k=std::move(commande)]{});commande.reset();} // l'effet qui l'attendait a disparu
   // au repos : les volumes sont rendus apres une minute environ, plus tot si la memoire manque
-  if(tirs.empty()){if(++repos==(plafond<BUDGET?300:3600)){for(auto&v:vol){liberer(v);v.id=0;}for(auto&b:brouillons)for(auto&t:b.t)jeter(t);brouillons.clear();mesure_faite=false;}return false;}repos=0;
+  if(tirs.empty()){montres=0;if(++repos==(serre?300:3600)){tenues=0;for(auto&v:vol){liberer(v);v.id=0;}for(auto&b:brouillons)for(auto&t:b.t)jeter(t);brouillons.clear();mesure_faite=false;}return false;}repos=0;
   UINT nlw=std::max(64u,UINT(W*g.Resolution)),nlh=std::max(64u,UINT(H_*g.Resolution));
   if(!sh[LOW].r||nlw!=lw||nlh!=lh){lw=nlw;lh=nlh;if(!tex(sh[LOW],DXGI_FORMAT_R16G16B16A16_FLOAT,lw,lh,0)||!tex(sh[LOWZ],DXGI_FORMAT_R32_FLOAT,lw,lh,0))return false;}
   if(copie!=DXGI_FORMAT_UNKNOWN&&(!sh[COPIE].r||fw!=W||fh!=H_||sh[COPIE].f!=copie)){if(!tex(sh[COPIE],copie,W,H_,0))return false;}fw=W;fh=H_;return true;}
  static void constantesDe(Const&c,const Tir&t,const Grille&d,V ancre,const Camera&cam,const Reglages&g){c=Const{};bool nuc=t.type==NUCLEAIRE,feu=t.type==BRASIER;
   Repere re=d.re;re.o=ancre;if(nuc)re={};
-  c.Age=t.age;c.Time=std::fmod(t.age,600.f);c.Seed=float(t.id%97)*1.37f;c.Taille=t.echelle;c.Kind=t.type==TIR?2.f:feu?1.f:0.f;c.pad0=t.chauffe;V vent=re.vec({g.WindX,g.WindY,0});c.WindX=vent.x;c.WindY=vent.y;c.Buoyancy=g.Buoyancy;c.Vorticity=g.Vorticity;
+  c.Age=t.age;c.Time=std::fmod(t.age,600.f);c.Seed=float(t.id%97)*1.37f;c.Taille=t.echelle;c.Kind=t.type==TIR?2.f:feu?1.f:0.f;c.pad0=feu?(t.flaque?1.f:0.f):t.chauffe;V vent=re.vec({g.WindX,g.WindY,0});c.WindX=vent.x;c.WindY=vent.y;c.Buoyancy=g.Buoyancy;c.Vorticity=g.Vorticity;
   c.FireRadius=g.FireballRadius*t.echelle*g.PlumeScale;c.SmokeAmount=g.SmokeDensity;c.DustAmount=g.DustDensity;c.SmokeHalfLife=g.SmokeHalfLife;
   c.FireBrightness=g.FireBrightness;c.SmokeOpacity=g.SmokeOpacity;c.SmokeBrightness=g.SmokeBrightness;c.FlashPower=g.FlashPower;
   float duree=t.duree>0?t.duree:nuc?g.NukeDuration:g.PlumeDuration;c.Fade=std::clamp((duree-t.age)/(feu?6:std::max(1.f,duree*(nuc?.3f:.18f))),0.f,1.f);
@@ -208,13 +219,13 @@ struct Moteur{
   c.Air=t.air?1.f:0.f;c.NImp=float(t.n);for(int i=0;i<t.n&&i<NB_BOMBES;i++){V p=re.loc(t.impact[i]);c.Imp[i][0]=p.x;c.Imp[i][1]=p.y;c.Imp[i][2]=p.z;c.Imp[i][3]=t.quand[i];}
   if(nuc){c.FireRadius=g.FireballRadius;Nuke n=nuke_etat(t.kt,t.age);c.Nk0[0]=n.feu;c.Nk0[1]=n.hauteur;c.Nk0[2]=n.chapeau;c.Nk0[3]=n.pied;c.Nk1[0]=n.poussiere;c.Nk1[1]=n.choc;c.Nk1[2]=n.chaleur;c.Nk1[3]=nuke_feu_max(t.kt);}
   else{static thread_local Formes F;F=Formes{};
-   if(t.type==TIR){eclats(F,t);F.n[0].teinte=t.teinte;}else if(feu)braises(F,t,g,t.echelle*2,c.Time);else for(int i=0;i<t.n&&i<NB_BOMBES;i++)former(F,i,t,g);
+   if(t.type==TIR){eclats(F,t);F.n[0].teinte=t.teinte;}else if(feu){gouttes(F,t);braises(F,t,g,t.echelle*2,c.Time);}else for(int i=0;i<t.n&&i<NB_BOMBES;i++)former(F,i,t,g);
    // tout passe dans le repere de la grille
    for(auto&q:F.j)if(q.r>0){q.a=re.loc(q.a);q.b=re.loc(q.b);}for(int i=0;i<F.ne;i++){F.e[i].p=re.loc(F.e[i].p);F.e[i].queue=re.vec(F.e[i].queue);}
    memcpy(c.Bo,F.n,sizeof F.n);memcpy(c.Je,F.j,sizeof F.j);memcpy(c.Et,F.e,sizeof F.e);c.NEtin=float(F.ne);
-   if(t.type==TIR)for(int i=0;i<t.n&&i<NB_BOMBES;i++){Jet&q=c.Je[i*PAR_JETS];q.a=re.vec(t.sens[i]);q.r=t.force[i];q.chaleur=t.touche?1.f:0.f;}}
+   if(t.type==TIR)for(int i=0;i<t.n&&i<NB_BOMBES;i++){Jet&q=c.Je[i*PAR_JETS];q.a=re.vec(t.sens[i]);q.r=t.force[i];q.chaleur=t.pneu?2.f:t.touche?1.f:0.f;if(t.pneu)q.b=re.loc({t.pos.x,t.pos.y,t.sol});}}
   c.CamPos=re.loc(cam.pos);c.CamRight=re.vec(cam.droite);c.CamUp=re.vec(cam.haut);c.CamFwd=re.vec(cam.avant);c.Fx=.5f*cam.px;c.Fy=.5f*cam.py;c.DepthA=cam.a;c.DepthB=cam.b;
-  V l{-.4f,-.3f,.85f};c.LightDir=re.vec(l*(1/len(l)));c.ShadowStrength=1.2f;c.Debug=g.Debug;}
+  {V l=g.ciel.dir;c.LightDir=re.vec(l*(1/std::max(.01f,len(l))));auto met=[](float*f,V v,float w){f[0]=v.x;f[1]=v.y;f[2]=v.z;f[3]=w;};met(c.Sol,g.ciel.soleil,g.ciel.halo);met(c.Voute,g.ciel.ciel,0);if(t.eau)met(c.Pous,{.54f,.60f,.63f},1);else met(c.Pous,{.24f,.19f,.14f},0);}c.ShadowStrength=1.2f;c.Debug=g.Debug;}
  // Vehicules, personnes et ondes de choc qui bousculent la fumee de cette grille. "retard" : temps ecoule depuis la fin du pas.
  static void bousculer(Const&c,const Tir&t,const Grille&d,V ancre,const Monde&mo,float dt,float retard,const Reglages&g){
   c.Force=g.SmokeInteraction;c.NObs=c.NSouf=0;if(c.Force<=0)return;Repere re=d.re;re.o=ancre;V o=d.origine(),mi=o+V{d.nx*d.h,d.ny*d.h,d.nz*d.h}*.5f;c.SolGrille=t.air?-1e4f:re.loc(t.pos).z;
@@ -252,7 +263,7 @@ struct Moteur{
   passe(l,vol[0],Noise,{&sh[NOISE]},8,8,8);passe(l,vol[0],Chou,{&sh[CHOU]},16,16,16);bruit=true;}
  void dessine(ID3D12GraphicsCommandList*l,const std::vector<Tir>&tirs,const Camera&cam,const Reglages&g,const Monde&mo){
   dernier=nullptr;auto*sc=scene,*pr=prof;bruits(l);scene=sc;prof=pr;debut(l);auto liste=associer(tirs,cam.pos,g);budget(liste,cam,g);image++;static Const c;
-  // 1. preparer les grilles et choisir celles qui avancent : au plus MAX_PAS par image, les plus en retard d'abord
+  // 1. preparer les grilles et choisir celles qui avancent, les plus en retard d'abord : deux par image, davantage quand il y en a beaucoup
   struct A{Vol*v;const Tir*t;float retard;};std::vector<A> a_faire;
   for(auto&[v,t]:liste){
    if(!ambiante.r&&!tex(ambiante,DXGI_FORMAT_R32G32B32A32_FLOAT,1,1,1))return;
@@ -266,11 +277,12 @@ struct Moteur{
    if(v->neuf)a_faire.push_back({v,t,1e3f});else if(retard>=(visible?1/30.f:.1f))a_faire.push_back({v,t,visible?retard*2:retard});}
   std::sort(a_faire.begin(),a_faire.end(),[](const A&a,const A&b){return a.retard>b.retard;});
   int k=0;
-  UINT grands=0,petits=0;
-  for(size_t n=0;n<a_faire.size();n++){auto&v=*a_faire[n].v;const Tir&t=*a_faire[n].t;if(t.type==TIR?petits++>=MAX_PETITS:grands++>=MAX_PAS)continue;
+  UINT nb_grands=0;for(auto&p:liste)nb_grands+=p.second->type==FRAPPE||p.second->type==BRASIER;
+  const UINT quota=std::clamp((nb_grands+1)/2,2u,MAX_PAS);const float pas_max=nb_grands>8?.1f:1/15.f;UINT grands=0,petits=0;
+  for(size_t n=0;n<a_faire.size();n++){auto&v=*a_faire[n].v;const Tir&t=*a_faire[n].t;if(t.type==TIR?petits++>=MAX_PETITS:grands++>=quota)continue;
    // la grille d'un feu suit ce qui brule, par mailles entieres
    V ancre=v.ancre;float sh_[3]{};if((t.type==BRASIER||t.type==TIR&&!t.touche)&&!v.neuf){V d=t.pos-v.ancre;int dx=int(std::lround(d.x/v.gr.h)),dy=int(std::lround(d.y/v.gr.h)),dz=int(std::lround(d.z/v.gr.h));ancre=v.ancre+V{dx*v.gr.h,dy*v.gr.h,dz*v.gr.h};sh_[0]=float(dx);sh_[1]=float(dy);sh_[2]=float(dz);}
-   float dt=v.neuf?1/30.f:std::min(t.age-v.simAge,1/15.f);Tir avance=t;avance.age=v.neuf?t.age-(synchrone?0:std::max(0.f,t.age-v.simAge)):v.simAge+dt;
+   float dt=v.neuf?1/30.f:std::min(t.age-v.simAge,pas_max);Tir avance=t;avance.age=v.neuf?t.age-(synchrone?0:std::max(0.f,t.age-v.simAge)):v.simAge+dt;
    constantesDe(c,avance,v.gr,ancre,cam,g);bousculer(c,avance,v.gr,ancre,mo,dt,t.age-avance.age,g);c.Dt=dt;c.Reset=v.neuf?1.f:0.f;for(int i=0;i<3;i++)c.Shift[i]=sh_[i];
    constantes(l,k,c);simule(l,v,UINT(g.PressureIterations));v.ancre=ancre;v.simAge=avance.age;pas_simules++;k++;}
   // 2. dessiner
@@ -284,7 +296,7 @@ struct Moteur{
    if(!mesure_faite||image-mesure>=6){passe(l,*v,Ambient,{&ambiante},1,1,1);mesure=image;mesure_faite=true;} // la lumiere ambiante change lentement
    if(premier){passe(l,*v,Debut,{&sh[LOW],&sh[LOWZ]},(lw+7)/8,(lh+7)/8,1);premier=false;}
    passe(l,*v,nuc?NukeCS:t->type==BRASIER||t->type==TIR?FeuCS:BoomCS,{&sh[LOW]},(x1-x0+7)/8,(y1-y0+7)/8,1);dernier=v;}
-  if(dernier){c.Zone[0]=total.x0*lw;c.Zone[1]=total.y0*lh;c.Zone[2]=total.x1*lw;c.Zone[3]=total.y1*lh;constantes(l,NB_VOLUMES*2,c);}}
+  if(dernier){c.Zone[0]=total.x0*lw;c.Zone[1]=total.y0*lh;c.Zone[2]=total.x1*lw;c.Zone[3]=total.y1*lh;constantes(l,NB_VOLUMES+MAX_PAS+MAX_PETITS,c);}}
  Vol*dernier=nullptr;
  // Avant le DLSS : rend une copie de l'image avec l'explosion. L'image du jeu n'est pas touchee.
  ID3D12Resource* avant(ID3D12GraphicsCommandList*l,ID3D12Resource*coul,ID3D12Resource*pr,const std::vector<Tir>&tirs,const Camera&cam,const Reglages&g,const Monde&mo={}){

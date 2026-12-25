@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icone.png" alt="Volumetriks icon" width="220"></p>
+
 # Volumetriks
 
 **Volumetric explosions, fire and smoke for GTA VI on PC, with an air strike and a true-to-scale nuclear bomb.**

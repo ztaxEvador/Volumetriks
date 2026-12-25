@@ -14,7 +14,7 @@
 #include "images_menu.hpp"
 namespace boom::ecran {
 
-inline constexpr int NB_OPTIONS=11,NB_REGLAGES=NB_OPTIONS+3; // reglages : les options, retirer les effets, langue, retour
+inline constexpr int NB_OPTIONS=12,NB_REGLAGES=NB_OPTIONS+3; // reglages : les options, retirer les effets, langue, retour
 enum Page{ACCUEIL,REGLAGES,ATOMIK};
 struct Vue{int langue=0,ligne=0,type=0,bombes=6;float kt=20;float depuis=1;int page=0,ligne_opt=0;bool opt[NB_OPTIONS]{};int ligne_atomik=0,touche=0x76,touche_menu=0x72,choix=-1;}; // choix >= 0 : premier lancement, choix de la langue
 
@@ -123,8 +123,8 @@ inline void peindre_menu(Feuille&f,const Vue&v){
   f.rect(x0+59,113,E,120+E,BLANC);f.texte(PL/2,252,"ENTRÉE / ENTER",9.5f,false,GRIS,C);return;}
 
  if(v.page==REGLAGES){
-  static const char*FR[NB_REGLAGES]={"Explosions volumétriques","Fumée des feux","Fumée de pneus","Poussière de terre","Objets et passants projetés","Sons du mod","Secousse de la caméra","Éclair des explosions","Fumée interactive","Fumée et impacts des tirs","Vapeur du chasseur","Retirer les effets en cours","Langue","Retour"};
-  static const char*AN[NB_REGLAGES]={"Volumetric explosions","Fire smoke","Tire smoke","Dirt dust","Thrown objects and people","Mod sounds","Camera shake","Explosion flash","Interactive smoke","Gunshot smoke and impacts","Fighter jet vapour","Clear active effects","Language","Back"};
+  static const char*FR[NB_REGLAGES]={"Explosions volumétriques","Fumée des feux","Fumée de pneus","Poussière de terre","Objets et passants projetés","Sons du mod","Secousse de la caméra","Éclair des explosions","Fumée interactive","Fumée et impacts des tirs","Vapeur du chasseur","Fumée moteur et accidents","Retirer les effets en cours","Langue","Retour"};
+  static const char*AN[NB_REGLAGES]={"Volumetric explosions","Fire smoke","Tire smoke","Dirt dust","Thrown objects and people","Mod sounds","Camera shake","Explosion flash","Interactive smoke","Gunshot smoke and impacts","Fighter jet vapour","Engine and crash smoke","Clear active effects","Language","Back"};
   float h=(B-y0-E)/NB_REGLAGES;
   for(int i=0;i<NB_REGLAGES;i++){float y=y0+i*h;if(v.ligne_opt==i)f.rect(x0,y,L,h+1,BLEU);bool seul=i==NB_OPTIONS||i==NB_REGLAGES-1;float m=y+(h+E)/2;
    if(seul)f.texte(x0+L/2,m,en?AN[i]:FR[i],9.2f,true,BLANC,C);else f.texte(x0+7,m,en?AN[i]:FR[i],9.2f,false,BLANC,G);

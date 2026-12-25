@@ -6,12 +6,12 @@
 #include "shaders_vapeur.h"
 namespace boom::vapeur {
 using pneus::F4;using Microsoft::WRL::ComPtr;
-struct alignas(16) Const{F4 CamR,CamU,CamF,CamW,Pos,R,A,U,Aile,Aile2,Dim,K,Cadre,Boite,Bas,Haut,Avion,Grille,Flux,Tour,Derive,PA[POINTS],PB[POINTS],PF[POINTS];};
+struct alignas(16) Const{F4 CamR,CamU,CamF,CamW,Pos,R,A,U,Aile,Aile2,Dim,K,Cadre,Boite,Bas,Haut,Avion,Grille,Flux,Tour,Derive,PA[POINTS],PB[POINTS],PF[POINTS],Sol,Teinte;};
 struct Moteur{
  enum{BRUIT,LUM,CAL,COPIE,VA,VB,VC,ROT,DIV,PRES,LIS,NB};enum Pass{Bruit,Mesure,Recale,Transport,Rotationnel,Forces,Diverge,Rouge,Noir,Vide,Projette,Lisse,Compose,ComposeOut,NP};
  ComPtr<ID3D12Device> dev;ComPtr<ID3D12RootSignature> rs;ComPtr<ID3D12PipelineState> pso[NP];ComPtr<ID3D12Resource> t[NB],cb,relu;float recalage[4]{};int a_lire=0;bool lu=false;D3D12_RESOURCE_STATES st[NB]{};DXGI_FORMAT fmt[NB]{};
  ComPtr<ID3D12DescriptorHeap> heap;UINT inc=0,ring=0,pos=0;static constexpr UINT RING=16,PAR=512,CBT=(sizeof(Const)+255)&~255u;uint8_t*map=nullptr;std::vector<std::pair<int,ComPtr<ID3D12Resource>>> tombe;
- Const c{};UINT fw=0,fh=0,image=0;DXGI_FORMAT copieFmt{};bool ok=false,bruit=false;double derniere=-1e9,horloge=0;std::string erreur;V vent,derive;
+ V soleil{-.42f,-.32f,.85f},teinte{1,.995f,.985f};Const c{};UINT fw=0,fh=0,image=0;DXGI_FORMAT copieFmt{};bool ok=false,bruit=false;double derniere=-1e9,horloge=0;std::string erreur;V vent,derive;
  bool echec(const char*w,HRESULT h){char b[160];snprintf(b,160,"%s (0x%08X)",w,(unsigned)h);erreur=b;ok=false;return false;}
  bool tex(int i,DXGI_FORMAT f,UINT w,UINT h,UINT d){D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};D3D12_RESOURCE_DESC r{};r.Dimension=d?D3D12_RESOURCE_DIMENSION_TEXTURE3D:D3D12_RESOURCE_DIMENSION_TEXTURE2D;r.Width=w;r.Height=h;r.DepthOrArraySize=UINT16(d?d:1);r.MipLevels=1;r.Format=f;r.SampleDesc.Count=1;r.Flags=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
   if(t[i])tombe.push_back({32,t[i]});t[i].Reset();HRESULT hr=dev->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,nullptr,IID_PPV_ARGS(&t[i]));if(FAILED(hr))return echec("texture",hr);st[i]=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;fmt[i]=f;return true;}
@@ -32,7 +32,7 @@ struct Moteur{
  // Rend vrai s'il y a de la vapeur a dessiner cette image.
  bool prepare(const Scene&s,const Camera&cam,UINT W,UINT H,DXGI_FORMAT f){boom::Moteur::menage(tombe);horloge+=s.dt;if(s.rien)return false;
   if(f!=DXGI_FORMAT_UNKNOWN&&(!t[COPIE]||fw!=W||fh!=H||copieFmt!=f)){if(!tex(COPIE,f,W,H,0))return false;copieFmt=f;}fw=W;fh=H;milieu=s.pos;
-  float fx=.5f*cam.px,fy=.5f*cam.py;c.CamR=F4(cam.droite,fx);c.CamU=F4(cam.haut,fy);c.CamF=F4(cam.avant,s.pas1);auto mo=[](float x){return x-64*std::floor(x/64);};c.CamW=F4(mo(cam.pos.x),mo(cam.pos.y),mo(cam.pos.z),s.temps);
+  c.Sol=F4(soleil,0);c.Teinte=F4(teinte,0);float fx=.5f*cam.px,fy=.5f*cam.py;c.CamR=F4(cam.droite,fx);c.CamU=F4(cam.haut,fy);c.CamF=F4(cam.avant,s.pas1);auto mo=[](float x){return x-64*std::floor(x/64);};c.CamW=F4(mo(cam.pos.x),mo(cam.pos.y),mo(cam.pos.z),s.temps);
   c.Bas=F4(s.bas);c.Haut=F4(s.plafond);const auto&l=s.aile;V p=s.pos-cam.pos;c.Pos=F4(p,s.force);c.R=F4(s.droite,l.envergure);c.A=F4(s.avant,l.longueur);c.U=F4(s.haut,s.gain);c.Aile={l.attaque0,l.attaque1,l.fuite0,l.fuite1};
   float va=std::max(20.f,dot(s.vitesse,s.avant));c.Aile2={l.haut0,l.haut1,std::clamp(-dot(s.vitesse,s.droite)/va,-.25f,.25f),std::clamp(-dot(s.vitesse,s.haut)/va,-.08f,.3f)}; // l'air passe au-dessus de l'avion cabre
   c.Dim={float(W),float(H),cam.a,cam.b};

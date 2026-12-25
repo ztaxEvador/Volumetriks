@@ -1,7 +1,9 @@
 // Banc d'essai du rendu hors du jeu : sol, immeubles, ciel synthetiques ; ecrit des images PPM et le temps GPU.
 // essai_rendu [largeur hauteur [frappe|nuke [kt]]]  — memes reglages que airstrike.ini si present.
 #include "rendu.hpp"
+#include "soleil.hpp"
 #include "tir.hpp"
+#include "jeu.hpp"
 #include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
 #include <vector>
@@ -34,6 +36,7 @@ int main(int ac,char**av){
   return echR*c*(bosse(-1150,-700,380,520,330)+bosse(1300,250,330,900,260)+bosse(200,1700,900,350,300)-bosse(350,-1500,420,700,70)+9*std::sin(x*.006f)*std::sin(y*.0075f));};
  Moteur mo;mo.synchrone=true;if(!mo.init(dev.Get())){printf("ECHEC init %s\n",mo.erreur.c_str());return 1;}
  Reglages g=lire_reglages("volumetriks.ini");
+ if(auto*h_=getenv("HEURE"))g.ciel=boom::soleil::ciel_de(boom::soleil::estimer(float(atof(h_))),boom::soleil::nuit(float(atof(h_)))); // HEURE=.27 : lever ; .5 midi ; .73 coucher
  D3D12_QUERY_HEAP_DESC hp_{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,1024,0};ID3D12QueryHeap*ph=nullptr;dev->CreateQueryHeap(&hp_,IID_PPV_ARGS(&ph));PQ=ph;
  ComPtr<ID3D12Resource> pr_;{D3D12_HEAP_PROPERTIES h_{D3D12_HEAP_TYPE_READBACK};D3D12_RESOURCE_DESC d_{};d_.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;d_.Width=8192;d_.Height=d_.DepthOrArraySize=d_.MipLevels=1;d_.SampleDesc.Count=1;d_.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;dev->CreateCommittedResource(&h_,D3D12_HEAP_FLAG_NONE,&d_,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&pr_));}
  if(getenv("PROFIL"))mo.sonde=sonde_;double PT[64]{};int PN=0;
@@ -45,9 +48,9 @@ int main(int ac,char**av){
   if(getenv("TARD"))relTard=R;else t0.relief=R;}
  if(!nuc){t0.n=6;for(int i=0;i<6;i++){t0.impact[i]=base+V{(i-2.5f)*14,(i-2.5f)*4,0};t0.quand[i]=1.4f+i*.2f;}V d{.67f,.2f,-.714f};t0.dir=d*(1/len(d));}
  if(petit){t0.n=2;t0.impact[0]=base;t0.quand[0]=0;t0.impact[1]=base+V{9,4,0};t0.quand[1]=.35f;if(getenv("SEUL"))t0.n=1;if(getenv("AIR")){t0.air=true;t0.n=1;t0.pos.z+=18;t0.impact[0].z+=18;}t0.dir={};t0.echelle=g.GameScale;t0.duree=g.GameDuration;if(getenv("TAILLE"))t0.echelle*=float(atof(getenv("TAILLE")));}
- if(!nuc&&!petit&&!feu)t0.echelle=g.StrikeScale;
- if(petit){uint8_t s=uint8_t(ac>4?atoi(av[4]):0);t0.style={s,s};}
- if(feu){t0.type=BRASIER;t0.n=2;t0.pos=base;t0.impact[0]=base+V{0,0,.8f};t0.impact[1]=base+V{3.6f,2,.6f};t0.dir={};t0.echelle=g.FireScale;t0.duree=1e9f;}
+ if(!nuc&&!petit&&!feu)t0.echelle=g.StrikeScale;if(!nuc&&!petit&&!feu&&getenv("FLOT")){t0.eau=true;t0.style.fill(boom::EAU);}
+ if(petit){uint8_t s=uint8_t(ac>4?atoi(av[4]):0);t0.style={s,s};if(getenv("FLOT")||s==boom::EAU)t0.eau=true;if(s==boom::ACCIDENT){t0.n=1;t0.sens[0]={-.8f,-.6f,0};t0.feu[0]=getenv("TERRE")?1.f:0.f;t0.duree=9;t0.teinte=getenv("TERRE")?V{.34f,.30f,.26f}:V{.35f,.345f,.34f};}if(s==boom::CAPOT){t0.air=true;t0.n=1;t0.impact[0]=base+V{0,0,1};t0.pos=t0.impact[0];}}
+ if(feu){t0.type=BRASIER;t0.n=2;t0.pos=base;t0.impact[0]=base+V{0,0,.8f};t0.impact[1]=base+V{3.6f,2,.6f};t0.dir={};t0.echelle=g.FireScale;t0.duree=1e9f;if(getenv("FLAQUE")){boom::jeu::Flaque q;boom::jeu::etaler(q,base,7,[&](float,float){return base.z;});t0.flaque=true;t0.pos=q.pos;t0.n=q.n;t0.impact=q.point;t0.quand=q.quand;t0.echelle=q.taille;}}
  if(getenv("TOUT")){ // charge maximale : la frappe, trois explosions et deux feux
   for(int i=0;i<3;i++){Tir a;a.id=10+i;a.pos=base+V{-30.f+30*i,-30,0};a.n=1;a.impact[0]=a.pos;a.quand[0]=0;a.dir={};a.echelle=g.GameScale;a.duree=g.GameDuration;tirs.push_back(a);}
   for(int i=0;i<2;i++){Tir a;a.id=20+i;a.type=BRASIER;a.pos=base+V{-12.f+24*i,-45,0};a.n=1;a.impact[0]=a.pos+V{0,0,.7f};a.dir={};a.echelle=g.FireScale;a.duree=1e9f;tirs.push_back(a);}}
@@ -55,7 +58,7 @@ int main(int ac,char**av){
  float loin=ac>5?float(atof(av[5])):11000*std::pow(kt/20,.22f);
  Camera cam;cam.pos=base+(nuc?V{-loin*.3f,-loin,loin*.09f}:feu?V{-5,-21,5}:petit?V{-18,-62,14}:V{-50,-175,38});if(auto*k=getenv("PRES"))cam.pos=base+(cam.pos-base)*float(atof(k)); // PRES=0.4 : camera plus proche
  if(auto*h_=getenv("HAUT"))cam.pos.z=base.z+float(atof(h_)); // HAUT=600 : altitude de la camera
- V vise=base+(nuc?V{0,0,ac>5?std::min(loin*.8f,3200.f):loin*.36f}:V{0,0,feu?4.5f:petit?9.f:26.f});V f=vise-cam.pos;f=f*(1/len(f));cam.avant=f;
+ V vise=base+(nuc?V{0,0,ac>5?std::min(loin*.8f,3200.f):loin*.36f}:V{0,0,getenv("VISEZ")?float(atof(getenv("VISEZ"))):feu?4.5f:petit?9.f:26.f});V f=vise-cam.pos;f=f*(1/len(f));cam.avant=f;
  V r{f.y,-f.x,0};cam.droite=r*(1/len(r));cam.haut={cam.droite.y*f.z-cam.droite.z*f.y,cam.droite.z*f.x-cam.droite.x*f.z,cam.droite.x*f.y-cam.droite.y*f.x};
  // vue depuis un pont : hauteur de camera au-dessus de l'eau, et eau situee "ecart" metres sous la base de l'explosion
  float ecart=ac>7?float(atof(av[7])):0;if(ac>6){cam.pos=base+V{0,-loin,float(atof(av[6]))-ecart};f={0,1,.06f};f=f*(1/len(f));cam.avant=f;r={f.y,-f.x,0};cam.droite=r*(1/len(r));cam.haut={cam.droite.y*f.z-cam.droite.z*f.y,cam.droite.z*f.x-cam.droite.x*f.z,cam.droite.x*f.y-cam.droite.y*f.x};}
@@ -89,16 +92,17 @@ int main(int ac,char**av){
   if(relTard&&age>=atof(getenv("TARD")))tirs[0].relief=relTard;
   if(getenv("BOUGE")&&feu){float x=age*2.5f-6;tirs[0].pos=base+V{x,0,0};tirs[0].impact[0]=base+V{x,0,.8f};tirs[0].n=1;} // un vehicule en feu qui roule
   if(getenv("RAFALE")){ // une explosion du jeu toutes les 0,4 s (3 gardees), 2 feux, et la frappe
-   tirs.resize(1);int k=int(age/.4f);for(int i=std::max(0,k-2);i<=k;i++){Tir a;a.id=100+i;a.pos=base+V{float((i*37)%50)-25,float((i*23)%40)-40,0};a.n=1;a.age=age-i*.4f;a.impact[0]=a.pos;a.quand[0]=0;a.dir={};a.echelle=g.GameScale;a.duree=g.GameDuration;tirs.push_back(a);}
+   tirs.resize(1);int k=int(age/.4f);for(int i=std::max(0,k-(atoi(getenv("RAFALE"))>2?atoi(getenv("RAFALE"))-1:2));i<=k;i++){Tir a;a.id=100+i;a.pos=base+V{float((i*37)%50)-25,float((i*23)%40)-40,0};a.n=1;a.age=age-i*.4f;a.impact[0]=a.pos;a.quand[0]=0;a.dir={};a.echelle=g.GameScale;a.duree=g.GameDuration;tirs.push_back(a);}
    for(int i=0;i<2;i++){Tir a;a.id=20+i;a.type=BRASIER;a.pos=base+V{-12.f+24*i,-45,0};a.n=1;a.age=age;a.impact[0]=a.pos+V{0,0,.7f};a.dir={};a.echelle=g.FireScale;a.duree=1e9f;tirs.push_back(a);}}
   // obstacles : une voiture traverse a 14 m/s et quelqu'un court (OBST), helicoptere en vol stationnaire (HELICO)
   if(arme){ar.avancer(dt);static int coups=0;int maxi=getenv("COUPS")?atoi(getenv("COUPS")):10;V b2=bouche+V{0,getenv("BOUGE")?age*.8f:0.f,0};if(auto*c_=ar.canon())c_->pos=b2;
    if(coups<maxi&&age>=t_coup){t_coup=age+.1f;uint32_t h=coups++;V d{1,(boom::hasard(h,1,2)-.5f)*.12f,(boom::hasard(h,3,2)-.5f)*.12f};bool so=getenv("SOL")!=nullptr;if(so)d.z-=.6f;d=d*(1/len(d));if(getenv("BALAYE")){d=V{-1,-.7f+.2f*((h*3)%8),-.33f};d=d*(1/len(d));}float k=so?(b2.z-base.z)/-d.z:3.5f/d.x;
-    const char*m=getenv("MATIERE")?getenv("MATIERE"):so?"terrain_dirt":"concrete";float pu=getenv("PUISSANCE")?float(atof(getenv("PUISSANCE"))):1;ar.tirer(b2,d,pu,aid);ar.toucher(b2+d*k,so?V{0,0,1}:V{-1,0,0},pu,boom::sols::eclat_de(m),aid);}
+    const char*m=getenv("MATIERE")?getenv("MATIERE"):so?"terrain_dirt":"concrete";float pu=getenv("PUISSANCE")?float(atof(getenv("PUISSANCE"))):1;if(getenv("PNEU")){ar.eclater(base+V{29.7f,25,.36f},{-1,0,0},base.z,pu,{.46f,.45f,.43f},aid);continue;}ar.tirer(b2,d,pu,aid);ar.toucher(b2+d*k,so?V{0,0,1}:V{-1,0,0},pu,boom::sols::eclat_de(m),aid);}
    tirs.clear();for(auto&n:ar.nuages)tirs.push_back(boom::armes::tir_de(n));}
   Monde monde;monde.souffles=souffles_de(tirs,g);if(auto*o_=getenv("OBST")){float dep=float(atof(o_));Obstacle v;v.avant={1,0,0};v.droite={0,-1,0};v.vitesse={14,0,0};v.centre=base+V{(age-dep)*14,0,.75f};v.demiLarg=.95f;v.demiLong=2.3f;v.demiHaut=.7f;monde.obstacles.push_back(v);
    Obstacle h=v;h.genre=PERSONNE;h.demiLarg=.26f;h.demiLong=.24f;h.demiHaut=.9f;h.vitesse={5,0,0};h.centre=base+V{(age-dep)*5-2,-3.5f,.9f};monde.obstacles.push_back(h);}
   if(getenv("HELICO")){Obstacle h;h.genre=HELICO;h.demiLarg=1.4f;h.demiLong=5.5f;h.demiHaut=1.5f;h.centre=base+V{0,0,16};monde.obstacles.push_back(h);}
+  if(getenv("PLAFOND"))mo.plafond=size_t(atoll(getenv("PLAFOND")));
   if(!mo.prepare(tirs,W,H,g,sortie?DXGI_FORMAT_UNKNOWN:CF))continue;
   l->EndQuery(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);PP.clear();if(mo.sonde)l->EndQuery(PQ,D3D12_QUERY_TYPE_TIMESTAMP,0);LARGE_INTEGER q0,q1,qf;QueryPerformanceFrequency(&qf);QueryPerformanceCounter(&q0);ID3D12Resource*re=nullptr;if(sortie)mo.apres(l.Get(),col.Get(),dep.Get(),sortie.Get(),tirs,cam,g,monde);else re=mo.avant(l.Get(),col.Get(),dep.Get(),tirs,cam,g,monde);dessinees+=mo.dernier!=nullptr;QueryPerformanceCounter(&q1);{static double pire=0;static UINT64 pic=0;static int lents=0;double c_=(q1.QuadPart-q0.QuadPart)*1000./qf.QuadPart;if(n>2){pire=std::max(pire,c_);lents+=c_>4;}ComPtr<IDXGIAdapter3> a3;DXGI_QUERY_VIDEO_MEMORY_INFO mi{};if(SUCCEEDED(ad.As(&a3))){a3->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&mi);pic=std::max(pic,mi.CurrentUsage);}if(getenv("RAFALE")&&age>10.9f){static bool dit=false;if(!dit)printf("memoire video au pic %llu Mo ; preparation cote processeur au pire %.1f ms, %d images a plus de 4 ms\n",pic>>20,pire,lents);dit=true;}}l->EndQuery(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);l->ResolveQueryData(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,qr.Get(),0);
   if(img&&re){D3D12_RESOURCE_BARRIER b{};b.Transition={re,0xffffffff,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE};l->ResourceBarrier(1,&b);D3D12_TEXTURE_COPY_LOCATION a{rb.Get(),D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT},s{re,D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};a.PlacedFootprint={0,{CF,(UINT)W,(UINT)H,1,pc}};l->CopyTextureRegion(&a,0,0,0,&s,nullptr);std::swap(b.Transition.StateBefore,b.Transition.StateAfter);l->ResourceBarrier(1,&b);}

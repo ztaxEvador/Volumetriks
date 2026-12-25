@@ -27,14 +27,22 @@ inline std::atomic<double> vu_eval{-1e9};  // dernier appel DLSS recu
 inline std::atomic<bool> pret{false},casse{false},fin{false};
 inline double secondes(){LARGE_INTEGER c,f;QueryPerformanceCounter(&c);QueryPerformanceFrequency(&f);return double(c.QuadPart)/double(f.QuadPart);}
 using Eval=unsigned(*)(ID3D12GraphicsCommandList*,const void*,void*,void*);inline Eval vrai=nullptr;
+// NVSDK_NGX_Parameter : Get(float*) suit le meme ordre que les autres Get de la table (voir u, res, ptr)
+inline constexpr int IFLOAT=14;
 struct Carte{void*p;template<class F>F f(int i){return ((F*)*(void***)p)[i];}
  void*res(const char*n){void*r=nullptr;return f<unsigned(*)(void*,const char*,void**)>(9)(p,n,&r)==1?r:nullptr;}void*ptr(const char*n){void*r=nullptr;return f<unsigned(*)(void*,const char*,void**)>(8)(p,n,&r)==1?r:nullptr;}
- unsigned u(const char*n){unsigned r=0;return f<unsigned(*)(void*,const char*,unsigned*)>(12)(p,n,&r)==1?r:0;}void met(const char*n,void*r){f<void(*)(void*,const char*,void*)>(1)(p,n,r);}};
-inline Moteur moteur;inline std::mutex rmx;inline std::atomic<int> etat{0};inline thread_local int prof=0;inline float mv[4][4],mc[4][4];inline double t_mat=-1e9;
+ unsigned u(const char*n){unsigned r=0;return f<unsigned(*)(void*,const char*,unsigned*)>(12)(p,n,&r)==1?r:0;}float reel(const char*n){float r=0;return f<unsigned(*)(void*,const char*,float*)>(IFLOAT)(p,n,&r)==1&&std::isfinite(r)?r:0;}
+ void met(const char*n,void*r){f<void(*)(void*,const char*,void*)>(1)(p,n,r);}};
+inline Moteur moteur;inline std::mutex rmx;inline std::atomic<bool> guider{true};inline std::atomic<int> etat{0};inline thread_local int prof=0;inline float mv[4][4],mc[4][4];inline double t_mat=-1e9;
 inline void dis(const char*c,const char*texte){static std::mutex m;static std::unordered_map<std::string,int> d;std::lock_guard g(m);if(d[c]++)return;journal("%s",texte);}
-inline bool camera(Carte k,Camera&c){double t=secondes();auto*a=(float*)k.ptr("WorldToViewMatrix"),*b=(float*)k.ptr("ViewToClipMatrix");if(a&&b){memcpy(mv,a,64);memcpy(mc,b,64);t_mat=t;}else if(t-t_mat>.15){dis("cam","pas de camera dans l'appel DLSS (Ray Reconstruction coupee ?) : pas de volumetrique");return false;}
- float w=mc[2][3];if(std::abs(std::abs(w)-1)>.01f||mc[0][0]<=0||mc[1][1]<=0)return false;V r{mv[0][0],mv[1][0],mv[2][0]},u{mv[0][1],mv[1][1],mv[2][1]},f{mv[0][2],mv[1][2],mv[2][2]};if(std::abs(len(r)-1)>.02f||std::abs(len(f)-1)>.02f)return false;
- c.pos=(r*mv[3][0]+u*mv[3][1]+f*mv[3][2])*-1.f;c.droite=r;c.haut=u;c.avant=f*w;c.px=mc[0][0];c.py=mc[1][1];c.a=mc[3][2];c.b=mc[2][2]/w;return bon(c.pos)&&c.a!=0;}
+inline bool camera(Carte k,Camera&c,UINT L_=0,UINT H_=0,bool gigue=false){double t=secondes();auto*a=(float*)k.ptr("WorldToViewMatrix"),*b=(float*)k.ptr("ViewToClipMatrix");if(a&&b){memcpy(mv,a,64);memcpy(mc,b,64);t_mat=t;}else if(t-t_mat>.15){dis("cam","pas de camera dans l'appel DLSS (Ray Reconstruction coupee ?) : pas de volumetrique");return false;}
+ float w=mc[2][3];if(std::abs(std::abs(w)-1)>.01f||mc[0][0]<=0||mc[1][1]<=0)return false;if(std::abs(mc[2][0])>.5f||std::abs(mc[2][1])>.5f)return false;V r{mv[0][0],mv[1][0],mv[2][0]},u{mv[0][1],mv[1][1],mv[2][1]},f{mv[0][2],mv[1][2],mv[2][2]};if(std::abs(len(r)-1)>.02f||std::abs(len(f)-1)>.02f)return false;
+ c.pos=(r*mv[3][0]+u*mv[3][1]+f*mv[3][2])*-1.f;c.droite=r;c.haut=u;c.avant=f*w;c.px=mc[0][0];c.py=mc[1][1];c.a=mc[3][2];c.b=mc[2][2]/w;
+ // Le jeu decale chaque image d'une fraction de pixel ; le DLSS s'en sert pour affiner. Nos volumes suivent le meme decalage,
+ // sinon leurs contours tremblent et bavent. Il est soit deja dans la matrice, soit donne a part (en pixels).
+ V n=c.avant-c.droite*(w*mc[2][0]/c.px)-c.haut*(w*mc[2][1]/c.py);
+ if(gigue&&L_&&H_&&std::abs(mc[2][0])*L_<.02f&&std::abs(mc[2][1])*H_<.02f){float x=k.reel("Jitter.Offset.X"),y=k.reel("Jitter.Offset.Y");if(std::abs(x)<=1&&std::abs(y)<=1)n=n-c.droite*(2*x/(L_*c.px))+c.haut*(2*y/(H_*c.py));}
+ c.avant=n;return bon(c.pos)&&c.a!=0;}
 inline pneus::Moteur gomme;inline std::atomic<int> etat_gomme{0}; // 0 rien, 1 en preparation, 2 pret, 3 refuse
 inline vapeur::Moteur brume;inline std::atomic<int> etat_brume{0};
 inline double t_img=0,t_n=0;inline uint64_t vu_n=0;
@@ -56,13 +64,15 @@ inline bool gomme_prete(){int e=etat_gomme;if(e==0){etat_gomme=1;ComPtr<ID3D12De
 inline bool dessiner(ID3D12GraphicsCommandList*l,Carte k,bool avant,ID3D12Resource*&remplace,bool&ap){
  auto*co=(ID3D12Resource*)k.res("Color"),*de=(ID3D12Resource*)k.res("Depth");if(!co||!de)return false;if(avant){vu_eval=secondes();dis("ap","premier appel DLSS recu");}
  std::vector<Tir> tirs;Reglages g;Monde monde;uint64_t nb,nbv;bool avion;{std::lock_guard v(partage.mx);nbv=partage.nbv;avion=partage.avion;tirs=partage.tirs;g=partage.r;monde=partage.monde;nb=partage.nb;}
- if(casse||!g.Volumetrics)return false;ap=g.AfterDLSS>.5f;if(avant==ap)return false;
+ guider=g.DlssGuide>.5f;if(casse||!g.Volumetrics)return false;ap=g.AfterDLSS>.5f;if(avant==ap)return false;
  // le moteur se prepare des le premier appel : rien ne se fige au moment de la detonation
  int e=etat.load();if(e==0){ComPtr<ID3D12Device> d;if(FAILED(l->GetDevice(IID_PPV_ARGS(&d))))return false;etat=1;std::thread([d]{bool r=false;try{r=moteur.init(d.Get());}catch(...){}if(r){journal("moteur volumetrique pret");etat=2;pret=true;}else{journal("moteur refuse : %s",moteur.erreur.c_str());casse=true;}}).detach();return false;}if(e!=2)return false;
  std::lock_guard v(rmx);if(!moteur.bruit){moteur.bruits(l);return false;}if(tirs.empty())moteur.prepare(tirs,0,0,g,DXGI_FORMAT_UNKNOWN);
- bool veut=nb&&(g.TireSmoke>.5f||g.DirtDust>.5f)&&gomme_prete();bool vole=(avion||nbv)&&g.JetVapor>.5f&&brume_prete()&&nbv;if(tirs.empty()&&!veut&&!vole)return false;
- Camera cam;if(!camera(k,cam))return false;
+ bool veut=nb&&(g.TireSmoke>.5f||g.DirtDust>.5f||g.EngineSmoke>.5f||g.CrashSmoke>.5f)&&gomme_prete();bool vole=(avion||nbv)&&g.JetVapor>.5f&&brume_prete()&&nbv;if(tirs.empty()&&!veut&&!vole)return false;
  UINT W=k.u("DLSS.Render.Subrect.Dimensions.Width"),H=k.u("DLSS.Render.Subrect.Dimensions.Height");auto dc=co->GetDesc(),dd=de->GetDesc();if(!W||!H){W=UINT(dc.Width);H=dc.Height;}if(W>dc.Width||H>dc.Height||W>dd.Width||H>dd.Height||dc.SampleDesc.Count>1||dd.SampleDesc.Count>1||W<64||H<64){dis("taille","tailles inattendues, pas de volumetrique");return false;}
+ // la meme lumiere pour les trois moteurs ; pneus et avions partent d'une mesure de l'image, deja un peu coloree
+ if(g.ciel.halo>0){const Ciel&s=g.ciel,n;auto part=[](V a,V b){auto q=[](float x,float y){return 1+.65f*(x/y-1);};return V{q(a.x,b.x),q(a.y,b.y),q(a.z,b.z)};};gomme.opt.lumiere=s.dir;gomme.opt.soleil=part(s.soleil,n.soleil);gomme.opt.ciel=part(s.ciel,n.ciel);gomme.opt.halo=s.halo;brume.soleil=s.dir;V t=part(s.soleil,n.soleil);brume.teinte={t.x,t.y*.995f,t.z*.985f};}
+ Camera cam;if(!camera(k,cam,W,H,!ap&&g.DlssJitter>.5f))return false;
  const auto CF=ap?DXGI_FORMAT_UNKNOWN:DXGI_FORMAT_R16G16B16A16_FLOAT;bool boules=!tirs.empty()&&moteur.prepare(tirs,W,H,g,CF),traine=false;float dt=0;
  if(veut){pneus::Scene s;bool pause=false;if(choisir(cam,s,pause)){double t=secondes();dt=pause?0:float(std::clamp(t-t_img,0.,.05));t_img=t;s.dt=dt;
    gomme.regler(g);s.souffles=monde.souffles;traine=gomme.prepare(s,cam,W,H,CF);}}
@@ -78,7 +88,11 @@ inline bool dessiner(ID3D12GraphicsCommandList*l,Carte k,bool avant,ID3D12Resour
  if(im==co)return false;remplace=im;return true;}
 inline bool garde(ID3D12GraphicsCommandList*l,void*p,bool av,ID3D12Resource**r,bool*ap){__try{return dessiner(l,Carte{p},av,*r,*ap);}__except(EXCEPTION_EXECUTE_HANDLER){casse=true;return false;}}
 inline unsigned detour(ID3D12GraphicsCommandList*l,const void*h,void*p,void*cb){if(prof||!l||!p||casse)return vrai(l,h,p,cb);struct G{G(){prof++;}~G(){prof--;}}g;
- ID3D12Resource*r=nullptr;bool ap=false;double t0=secondes();bool d=garde(l,p,true,&r,&ap);fluidite::rendu((secondes()-t0)*1000);Carte k{p};void*anc=nullptr;if(d&&r){anc=k.res("Color");k.met("Color",r);}unsigned res=vrai(l,h,p,cb);if(anc)k.met("Color",anc);
+ ID3D12Resource*r=nullptr;bool ap=false;double t0=secondes();bool d=garde(l,p,true,&r,&ap);fluidite::rendu((secondes()-t0)*1000);Carte k{p};void*anc=nullptr;bool guide=false;static constexpr const char*AVANT="DLSSD.ColorBeforeTransparency";if(d&&r){anc=k.res("Color");k.met("Color",r);
+  // L'image d'origine sert de guide "avant transparence" : le Ray Reconstruction sait alors quels pixels sont de la fumee
+  // ou du feu, et ne les prend plus pour du bruit (trainees, particules effacees). Le guide du jeu, s'il existe, est garde.
+  if(anc&&guider&&!k.res(AVANT)){k.met(AVANT,anc);guide=true;dis("guide","Ray Reconstruction : image sans fumee donnee en guide");}}
+ unsigned res=vrai(l,h,p,cb);if(guide)k.met(AVANT,nullptr);if(anc)k.met("Color",anc);
  if(!d&&ap&&res==1){bool x;garde(l,p,false,&r,&x);}if(casse)dis("casse","arret de securite : le volumetrique s'est coupe, l'explosion du jeu reste");return res;}
 inline void**case_eval=nullptr;
 using Proc=FARPROC(WINAPI*)(HMODULE,LPCSTR);inline Proc proc_lmb(){auto*b=(uint8_t*)GetModuleHandleW(nullptr);auto*nt=(IMAGE_NT_HEADERS*)(b+((IMAGE_DOS_HEADER*)b)->e_lfanew);auto&d=nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];if(!d.VirtualAddress)return nullptr;
@@ -89,18 +103,28 @@ inline void**table_lmb(HMODULE ngx){static const char*nm[]={"NVSDK_NGX_D3D12_Get
   MEMORY_BASIC_INFORMATION m;if(!VirtualQuery(a[i+4],&m,sizeof m)||!(m.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY)))continue;journal("table DLSS de LMB trouvee (%d fonctions sur 6 reconnues)",c);return a+i+4;}}return nullptr;}
 inline bool par_detour(void*f){auto i0=MH_Initialize();if(i0!=MH_OK&&i0!=MH_ERROR_ALREADY_INITIALIZED)return false;auto a=MH_CreateHook(f,(void*)&detour,(void**)&vrai);auto b=a==MH_OK?MH_EnableHook(f):a;if(b==MH_OK){journal("branche sur le DLSS par detour");return true;}
  journal("detour refuse (%d)",(int)b);vrai=nullptr;return false;}
+// Le lanceur peut refaire sa table en cours de partie (reglages DLSS changes) : notre branchement disparait alors sans bruit.
+// On le remet, mais seulement si la case contient bien la fonction de NVIDIA : un autre mod branche apres nous nous appelle encore.
+inline bool rebrancher(void**c,HMODULE ngx){void*v=*c;if(!v||v==(void*)&detour)return false;HMODULE de=nullptr;
+ if(v!=(void*)vrai&&(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,(LPCWSTR)v,&de)||de!=ngx))return false;
+ Eval anc=vrai;vrai=(Eval)v;if(InterlockedCompareExchangePointer(c,(void*)&detour,v)==v)return true;vrai=anc;return false;}
+inline void surveiller(HMODULE m){for(int i=0,n=0;!fin;i++){Sleep(100);if(i%10||!case_eval)continue;
+  if(rebrancher(case_eval,m)&&n++<5)journal("le lanceur avait remplace le branchement DLSS : remis en place");}}
 inline void attendre(){for(int i=0,vu=0;i<3600&&!fin;i++){Sleep(250);HMODULE m=GetModuleHandleW(L"_nvngx.dll");if(!m)m=GetModuleHandleW(L"nvngx.dll");if(!m)continue;
-  if(void**c=table_lmb(m)){vrai=(Eval)*c;case_eval=c;if(InterlockedCompareExchangePointer(c,(void*)&detour,(void*)vrai)==(void*)vrai){journal("branche sur le DLSS de LMB");return;}case_eval=nullptr;}
+  if(void**c=table_lmb(m)){vrai=(Eval)*c;case_eval=c;if(InterlockedCompareExchangePointer(c,(void*)&detour,(void*)vrai)==(void*)vrai){journal("branche sur le DLSS de LMB");surveiller(m);return;}case_eval=nullptr;}
   if(++vu==BOOM_ATTENTE){journal("table de LMB introuvable, essai par detour");if(void*f=(void*)GetProcAddress(m,"NVSDK_NGX_D3D12_EvaluateFeature"))if(par_detour(f))return;}}
  if(!fin)journal("DLSS jamais trouve : explosion du jeu seulement, sans volumetrique");}
 // Memoire video du jeu entier, relevee chaque seconde : presque pleine, elle fait des arrets de plusieurs dizaines
-// de millisecondes a chaque nouvelle texture. Les volumes les plus lointains sont alors sacrifies.
+// de millisecondes a chaque nouvelle texture. Tant qu'il en reste, les volumes peuvent s'ajouter ; ensuite les plus
+// lointains et les plus anciens laissent leur place (Moteur::marge).
 inline void veiller(){HMODULE m=LoadLibraryW(L"dxgi.dll");auto cr=m?(HRESULT(WINAPI*)(UINT,REFIID,void**))GetProcAddress(m,"CreateDXGIFactory2"):nullptr;ComPtr<IDXGIFactory4> fa;ComPtr<IDXGIAdapter3> ad;
- for(int i=0;!fin;i++){Sleep(100);if(i%10||etat!=2)continue;
+ for(int i=0;!fin;i++){Sleep(100);if(i%5||etat!=2)continue;
   if(!ad){if(!cr||!fa&&FAILED(cr(0,IID_PPV_ARGS(&fa)))||FAILED(fa->EnumAdapterByLuid(moteur.dev->GetAdapterLuid(),IID_PPV_ARGS(&ad))))return;}
   DXGI_QUERY_VIDEO_MEMORY_INFO q{};if(FAILED(ad->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&q))||!q.Budget)continue;
   int64_t libre=int64_t(q.Budget)-int64_t(q.CurrentUsage);fluidite::memoire=int(q.CurrentUsage>>20);fluidite::memoire_max=int(q.Budget>>20);
-  bool serre=moteur.plafond<BUDGET;if(!serre&&libre<(150ll<<20)){moteur.plafond=BUDGET*45/100;dis("mem","memoire video presque pleine : moins de volumes en meme temps");}else if(serre&&libre>(400ll<<20))moteur.plafond=BUDGET;}}
+  float garder;{std::lock_guard v(partage.mx);garder=partage.r.VramReserve;}bool avant=moteur.serre;moteur.marge(libre,int64_t(garder)<<20);int n=moteur.montres;static int dits=0,record=3;
+  if(n>=record+3){record=n;journal("%d volumes en meme temps, %lld Mo de textures, %lld Mo de memoire video libres",n,(long long)(moteur.tenues*OCTETS>>20),(long long)(libre>>20));}
+  if(moteur.serre!=avant&&dits++<12)journal(avant?"memoire video : %lld Mo libres, les volumes peuvent de nouveau s'ajouter":"memoire video presque pleine (%lld Mo libres) : les volumes les plus lointains laissent leur place",(long long)(libre>>20));}}
 inline std::thread fil,veilleur;
 inline void demarrer(){fin=false;casse=false;fil=std::thread(attendre);veilleur=std::thread(veiller);}
 inline void arreter(){fin=true;casse=true;if(fil.joinable())fil.join();if(veilleur.joinable())veilleur.join();for(int i=0;i<500&&(etat==1||etat_gomme==1||etat_brume==1||travaux);i++)Sleep(10); // un moteur se prepare encore

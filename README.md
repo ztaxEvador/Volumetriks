@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icone.png" alt="Icône de Volumetriks" width="220"></p>
+
 # Volumetriks
 
 **Explosions, feux et fumées volumétriques pour GTA VI sur PC, avec frappe aérienne et bombe nucléaire à l'échelle réelle.**

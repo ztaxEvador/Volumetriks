@@ -23,6 +23,8 @@ for %%E in (%PROG%) do if not exist out\%%E.fini (ping -n 2 127.0.0.1 >nul & got
 for %%E in (%PNEU%) do if not exist out\p_%%E.fini (ping -n 2 127.0.0.1 >nul & goto attente)
 for %%E in (%VAPE%) do if not exist out\v_%%E.fini (ping -n 2 127.0.0.1 >nul & goto attente)
 if exist out\*.err exit /b 1
+rem double precision : refusee par certaines cartes (souvent un nombre sans f dans un ?:)
+findstr /m /c:"Double-precision" out\*.h && (echo echec : double precision dans ces programmes & exit /b 1)
 set CF=/nologo /std:c++20 /O2 /EHa /MT /utf-8 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I "%VISE_SDK%"
 cl /nologo /c /O2 /MT /Foout\mh\ minhook\src\buffer.c minhook\src\hook.c minhook\src\trampoline.c minhook\src\hde\hde64.c || exit /b 1
 cl %CF% /LD /Foout\module.obj /Feout\volumetriks.asi module.cpp out\mh\*.obj dxguid.lib user32.lib gdi32.lib ole32.lib mfplat.lib mfreadwrite.lib mfuuid.lib xaudio2.lib || exit /b 1
@@ -33,5 +35,6 @@ cl %CF% /Foout\essai_rendu.obj /Feout\essai_rendu.exe essai_rendu.cpp d3d12.lib 
 cl %CF% /Foout\essai_fluidite.obj /Feout\essai_fluidite.exe essai_fluidite.cpp d3d12.lib dxgi.lib dxguid.lib || exit /b 1
 cl %CF% /Foout\essai_pneus.obj /Feout\essai_pneus.exe essai_pneus.cpp d3d12.lib dxgi.lib dxguid.lib || exit /b 1
 cl %CF% /Foout\essai_vapeur.obj /Feout\essai_vapeur.exe essai_vapeur.cpp d3d12.lib dxgi.lib dxguid.lib || exit /b 1
+cl %CF% /Foout\essai_dlss.obj /Feout\essai_dlss.exe essai_dlss.cpp out\mh\*.obj d3d12.lib dxgi.lib dxguid.lib user32.lib || exit /b 1
 cl %CF% /Foout\essai_hote.obj /Feout\essai_hote.exe essai_hote.cpp user32.lib || exit /b 1
 echo OK : dist\volumetriks.asi et bancs d'essai

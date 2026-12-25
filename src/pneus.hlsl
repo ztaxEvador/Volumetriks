@@ -34,7 +34,7 @@ cbuffer C:register(b0){
  float4 TeinteTerre; // couleur de repli, part de la couleur du sol mesuree
  float AvecTerre,NSouf,TerreDemiVie,TerreOpacite;
  float4 Obs[48]; float4 Souf[4]; float4 SoufV[4];
- float4 Gx,Gcadre,Gteinte[9],Gr[256]; // projections : nombre, ombre au sol ; cadre dans l'image ; couleurs ; position-rayon, trait-nature // Caisse : demi-largeur, demi-longueur, protection. Roule : sens et vitesse visibles des pneus arriere, force
+ float4 Gx,Gcadre,Gteinte[9],Gr[256]; float4 Mot[4]; float4 Jour,Voute; /* fumee du moteur : 0 source, debit ; 1 source precedente, demi-largeur ; 2 couleur, opacite ; 3 hauteur du capot, sens (1 : moteur a l'avant), active, demi-vie */ // projections : nombre, ombre au sol ; cadre dans l'image ; couleurs ; position-rayon, trait-nature // Caisse : demi-largeur, demi-longueur, protection. Roule : sens et vitesse visibles des pneus arriere, force
 };
 Texture3D<float4> SVel:register(t0); Texture3D<float4> SAdv:register(t1); Texture3D<float4> SCurl:register(t2);
 Texture3D<float4> SForced:register(t3); Texture3D<float> SDiv:register(t4); Texture3D<float> SPres:register(t5);
@@ -43,8 +43,10 @@ Texture3D<float> SOcc:register(t9); Texture3D<float> SOccF:register(t10); Textur
 Texture3D<float4> SNoise:register(t12); Texture2D<float4> SScene:register(t13); Texture2D<float> SDepth:register(t14);
 Texture2D<float4> SLow:register(t15); Texture2D<float> SLowZ:register(t16); Texture3D<float4> SAmb:register(t17);
 RWTexture3D<float4> U4:register(u0); RWTexture3D<float> U1:register(u0); RWTexture2D<float4> U2:register(u0);
-RWTexture2D<float> UZ:register(u1); RWTexture3D<float> UD:register(u1);
-Texture3D<float> STerre:register(t18); // terre de la trainee
+RWTexture2D<float> UZ:register(u1); RWTexture3D<float2> UD:register(u1); RWTexture3D<float> US:register(u1);
+Texture3D<float2> STerre:register(t18); // terre et fumee de moteur de la trainee
+Texture3D<float> SSuie:register(t19); Texture3D<float> SSuieP:register(t20); // fumee de moteur : maille fine, et son etat predit
+#define MOTEUR (Mot[3].z>.5)
 SamplerState L:register(s0); SamplerState W:register(s1);
 
 #define SOL P[1].w
@@ -60,14 +62,17 @@ float4 Grid(Texture3D<float4> t,float3 c){ // c en cellules, centre = entier
  if(any(c<0)||any(c>N-1))return 0;return t.SampleLevel(L,(c+.5)/N,0);}
 float4 TrailSample(float3 w,float3 o){float3 c=(w-o)/TH;if(any(c<.5)||any(c>TN-.5))return 0;return STrail.SampleLevel(L,c/TN,0);}
 float FineWeight(float3 w,float3 o){float3 d=min(w-o,o+EXT-w);return smoothstep(.5,2.5,min(d.x,min(d.y,d.z*3)));}
-float TerreLoin(float3 w,float3 o){if(AvecTerre<.5)return 0;float3 c=(w-o)/TH;if(any(c<.5)||any(c>TN-.5))return 0;return STerre.SampleLevel(L,c/TN,0);}
+float TerreLoin(float3 w,float3 o){if(AvecTerre<.5)return 0;float3 c=(w-o)/TH;if(any(c<.5)||any(c>TN-.5))return 0;return STerre.SampleLevel(L,c/TN,0).x;}
+float SuieLoin(float3 w,float3 o){if(!MOTEUR)return 0;float3 c=(w-o)/TH;if(any(c<.5)||any(c>TN-.5))return 0;return STerre.SampleLevel(L,c/TN,0).y;}
+float SuiePres(float3 c){if(!MOTEUR||any(c<0)||any(c>N-1))return 0;return SSuie.SampleLevel(L,(c+.5)/N,0);}
 float UpperPlume(float3 w){return smoothstep(UpperStart,UpperStart+max(.5,UpperTransition),w.z-SOL);}
 float SmokeDecay(float3 w){return .69314718/max(.3,lerp(LowerHalfLife,UpperHalfLife,UpperPlume(w)));}
 float GlisseLat(int k){return dot(P[4].xyz+cross(float3(0,0,SimYaw),P[10+k].xyz-P[1].xyz),P[2].xyz);} // + = la roue part vers la droite
 bool Solid(float3 c){
  float3 w=WorldCell(c),q=w-P[1].xyz;if(w.z<SOL+.03)return true;if(TrafficStrength>0&&ObstacleEn(w)>=0)return true;
  if(abs(dot(q,P[2].xyz))<Caisse.x&&abs(dot(q,P[3].xyz))<P[3].w&&w.z>SOL+.26&&w.z<P[1].z+P[4].w){
-  for(int k=2;k<4;k++){float3 r=w-P[10+k].xyz-float3(0,0,.11);float a=dot(r,P[3].xyz);if(a*a+r.z*r.z<.21)return false;}   // passage de roue ouvert
+  if(MOTEUR&&Mot[0].w>.004&&w.z>Mot[3].x&&dot(w-Mot[0].xyz,P[3].xyz)*Mot[3].y>-.35)return false; // au-dessus du capot, c'est l'air libre
+  for(int k=0;k<4;k++){if(k<2&&P[10+k].w<=.004)continue;float3 r=w-P[10+k].xyz-float3(0,0,.11);float a=dot(r,P[3].xyz);if(a*a+r.z*r.z<.21)return false;}   // passage de roue ouvert
   return true;}
  return false;
 }
@@ -75,17 +80,17 @@ float3 WallVel(float3 c){float3 w=WorldCell(c);if(w.z<SOL+.03)return 0;int a=Tra
 // ------------------------------------------------------------------ simulation fine
 [numthreads(8,8,8)]void Advect(uint3 id:SV_DispatchThreadID){
  float3 c=id,w=WorldCell(c);if(Solid(c)){U4[id]=float4(WallVel(c),0);return;}
- float dt=SimDelta;float3 prev=(w-VolPrev)/H-.5,v=0;float4 m=0;
+ float dt=SimDelta;float3 prev=(w-VolPrev)/H-.5,v=0;float4 m=0;float su=0;
  if(Reset<.5){
   v=Grid(SVel,prev).xyz;v=Grid(SVel,prev-v*dt/H).xyz;
-  v=lerp(TrailSample(w,TrailPrev).yzw,v,FineWeight(w,VolPrev));m=Grid(SMat,prev);}
+  v=lerp(TrailSample(w,TrailPrev).yzw,v,FineWeight(w,VolPrev));m=Grid(SMat,prev);su=SuiePres(prev);}
  float upper=UpperPlume(w);v*=exp(-.15*AirDrag*dt);v.xy+=float2(WindX,WindY)*(1-exp(-dt*.15*AirDrag));
  float rise=smoothstep(.15,.85,w.z-SOL);v.z+=(m.y*Buoyancy*lerp(.45,1,rise)-m.x*.025-min(m.w,2)*lerp(.22,.6,SABLE))*dt;
  float3 q=w-P[1].xyz,o=max(float3(abs(dot(q,P[2].xyz))-Caisse.x,abs(dot(q,P[3].xyz))-P[3].w,abs(q.z)-P[4].w),0);
  v=lerp(v,WallVel(c),exp(-dot(o,o)/.10)*min(1,dt*.7));
  float3 axle=P[2].xyz,fw=P[3].xyz;float speed=dot(P[4].xyz,fw),dir=speed<-.5?-1:1;
- for(int k=2;k<4;k++){ // deux tourbillons de pneu + tourbillons contraires qui pelent la fumee
-  float4 e=P[10+k];float side=k==2?-1:1;float3 r=w-(e.xyz+axle*(side*.035)+float3(0,0,.12));
+ for(int k=0;k<4;k++){if(k<2&&P[10+k].w<=0)continue; // deux tourbillons de pneu + tourbillons contraires qui pelent la fumee
+  float4 e=P[10+k];float side=(k&1)?1:-1;float3 r=w-(e.xyz+axle*(side*.035)+float3(0,0,.12));
   float axis=dot(r,axle);float3 rad=r-axle*axis;float act=saturate(max(e.w,WheelAct[k])*1.5);
   float R=max(.2,WheelRadius),wd=max(.12,WheelSwirlWidth);if(act<=0||any(abs(r)>3*(R+wd)))continue;
   float env=exp(-dot(rad,rad)/(R*R)-axis*axis/(wd*wd));
@@ -99,7 +104,7 @@ float3 WallVel(float3 c){float3 w=WorldCell(c);if(w.z<SOL+.03)return 0;int a=Tra
   v+=cross(fw*dir,wr)*(-side)*wake*act*WheelWake*dt*5*(1+min(abs(speed),20)*.12);}
  if(AvecTerre>.5)for(int j=0;j<4;j++){ // la terre : arrachee par la roue, jetee en arriere et vers le haut, elle s'ouvre en gerbe
   float a=Terre[j];if(a<=.01)continue;float3 r=w-P[10+j].xyz;if(any(abs(r)>2.2))continue;
-  float ax=dot(r,axle),al=dot(r,fw)*dir+.55,patine=j>1?WheelAct[j]:0,vs=min(abs(speed),25);
+  float ax=dot(r,axle),al=dot(r,fw)*dir+.55,patine=WheelAct[j],vs=min(abs(speed),25);
   float env=exp(-ax*ax/.16-al*al/.42-pow(r.z-.12,2)/.14)*a;
   float3 jet=P[4].xyz*(.42-.25*patine)-fw*dir*(1.0+6*patine)+axle*(ax*5.0)+float3(0,0,(1.5+.13*vs+2.6*patine)*lerp(1,.92,SABLE));
   jet+=(Noise4(w*2.3+float3(j*7.3,Time*5,Time*3)).xyz-.5)*float3(6,6,5)*(.5+vs*.07);
@@ -109,10 +114,14 @@ float3 WallVel(float3 c){float3 w=WorldCell(c);if(w.z<SOL+.03)return 0;int a=Tra
   if(al>-.6&&al<9&&abs(ax)<2.6&&hz<3.2){float k=smoothstep(-.6,.4,al)*exp(-max(al,0)*max(al,0)/22-ax*ax/2.2-hz*hz/3.2);
    float4 a1=Noise4(w*.95+float3(0,0,-Time*2.1)),a2=Noise4(w*2.1+float3(Time*2.7,0,5));
    v+=((a1.xyz-.5)*float3(1,1,.9)*2+(a2.xyz-.5)+float3(0,0,.16)+axle*(ax*.10))*k*vs*4.2*dt;}}
+ if(MOTEUR){v.z+=min(su,1.5)*1.5*dt*exp(-max(w.z-SOL-2.5,0)*.35); // la fumee chaude du moteur monte d'elle-meme
+  if(Mot[0].w>.004){float3 r=w-Mot[0].xyz;float ax=dot(r,axle),al=dot(r,fw);
+   float env=exp(-al*al/.09-pow(max(abs(ax)-Mot[1].w,0),2)/.03-pow(r.z-.10,2)/.035)*Mot[0].w; // elle fuse par les joints du capot, par bouffees
+   if(env>.004){float4 g=Noise4(float3(ax*2.6,al*2.6,Time*1.9));float3 jet=P[4].xyz*.80+axle*(ax*.9+(g.x-.5)*1.6)+fw*((g.y-.5)*1.3)+float3(0,0,.75+1.7*g.z*Mot[0].w);v=lerp(v,jet,env*(1-exp(-dt*12)));}}}
  float t=Time*MotionSpeed;float3 n=w/max(.4,TurbulenceScale);
  float3 ed=float3(sin(n.y*2.1+t)*cos(n.z*1.7),sin(n.z*2.2-t*.7)*cos(n.x*1.6),sin(n.x*1.9+t*.5)*cos(n.y*2));
  ed+=float3(sin(n.y*3.4-t*.6)*cos(n.z*2.3),sin(n.z*3.1+t*.5)*cos(n.x*2.8),sin(n.x*3.2-t*.4)*cos(n.y*2.6))*upper*.35;
- v+=ed*min(m.x+.25*m.z+m.w*2.2,1.6)*dt*lerp(LowerTurbulence,UpperTurbulence,upper);
+ v+=ed*min(m.x+.25*m.z+m.w*2.2+su*1.3,1.6)*dt*lerp(LowerTurbulence,UpperTurbulence,upper);
  if(TrafficStrength>0)v=lerp(v,Bousculer(w,v,dt,H,SOL),min(TrafficStrength,1));
  U4[id]=float4(v*min(1,30/max(length(v),.001)),0);
 }
@@ -145,12 +154,13 @@ void Relaxer(uint3 id,uint couleur){int3 c=int3(id.x*2+((id.y+id.z+couleur)&1),i
  U4[id]=float4(f.xyz-g,0);
 }
 [numthreads(8,8,8)]void Predict(uint3 id:SV_DispatchThreadID){float3 c=id;
- if(Reset>.5||Solid(c)){U4[id]=0;return;}
+ if(Reset>.5||Solid(c)){U4[id]=0;US[id]=0;return;}
  float3 from=WorldCell(c)-F4(SVel,id).xyz*SimDelta;float4 fine=Grid(SMat,(from-VolPrev)/H-.5);
  U4[id]=lerp(float4(TrailSample(from,TrailPrev).x,0,0,TerreLoin(from,TrailPrev)),fine,FineWeight(from,VolPrev));
+ US[id]=lerp(SuieLoin(from,TrailPrev),SuiePres((from-VolPrev)/H-.5),FineWeight(from,VolPrev));
 }
 [numthreads(8,8,8)]void Transport(uint3 id:SV_DispatchThreadID){
- float3 c=id,w=WorldCell(c);if(Solid(c)){U4[id]=0;return;}
+ float3 c=id,w=WorldCell(c);if(Solid(c)){U4[id]=0;US[id]=0;return;}
  float3 v=F4(SVel,id).xyz;float dt=SimDelta;float4 m=0;
  if(Reset<.5){
   float3 old=(w-VolPrev)/H-.5;float4 fwd=F4(SPred,id),back=Grid(SPred,c+v*dt/H);
@@ -160,7 +170,7 @@ void Relaxer(uint3 id,uint couleur){int3 c=int3(id.x*2+((id.y+id.z+couleur)&1),i
   m=clamp(m,lo,hi);m=lerp(fwd,m,FineWeight(w-v*dt,VolPrev));}
  m*=exp(-dt*float4(SmokeDecay(w),(1+UpperPlume(w)*.8)/max(.5,HeatLifetime),SmokeDecay(w),.693/max(.5,TerreDemiVie)));
  float dev=m.z*(1-exp(-dt/max(.1,MaturationSeconds)));m.x+=dev;m.z-=dev;
- for(int k=2;k<4;k++){float4 e=P[10+k];if(e.w<=0)continue;float side=k==2?-1:1;
+ for(int k=0;k<4;k++){float4 e=P[10+k];if(e.w<=0)continue;float side=(k&1)?1:-1;
   float gl=GlisseLat(k),lat=clamp(-gl/4.,-1.,1.);float3 off=P[2].xyz*(side*.045*(1-abs(lat))+lat*.16)-P[3].xyz*.08-float3(0,0,.10),s1=e.xyz+off,s0=PrevValid>.5?PrevWheel[k].xyz+off:s1;
   float dist=length(s1-s0);if(dist>2.5){s0=s1;dist=0;}
   if(any(w<min(s0,s1)-.75)||any(w>max(s0,s1)+.75))continue;
@@ -181,47 +191,60 @@ void Relaxer(uint3 id,uint couleur){int3 c=int3(id.x*2+((id.y+id.z+couleur)&1),i
   // le sol n'est pas homogene : mottes, bosses et plaques seches donnent des bouffees
   float4 g=Noise4(w*3.1+float3(0,0,Time*6)+j*5.7),gr=Noise4(float3(P[10+j].xy*.55,j*3.1));
   m.w+=fp*a*dt*lerp(16,85,vs/25)*(.25+1.5*smoothstep(.28,.72,g.x))*(.45+1.1*gr.x);}}
- if(TrafficStrength>0)m*=exp(-dt*TrafficStrength*(8*DansObstacle(w)+Diluer(w,H)));U4[id]=clamp(m,0,float4(6,2,12,6));
+ float su=0;
+ if(MOTEUR){if(Reset<.5){float3 old=(w-VolPrev)/H-.5;float fwd=F1(SSuieP,id),back=0;{float3 q=c+v*dt/H;if(all(q>=0)&&all(q<=N-1))back=SSuieP.SampleLevel(L,(q+.5)/N,0);}
+   su=fwd+.5*(SuiePres(old)-back);float3 up=floor(old-v*dt/H);float lo=1e8,hi=0;
+   for(int z=0;z<2;z++)for(int y=0;y<2;y++)for(int x=0;x<2;x++){float q=F1(SSuie,int3(up)+int3(x,y,z));lo=min(lo,q);hi=max(hi,q);}
+   su=lerp(fwd,clamp(su,lo,hi),FineWeight(w-v*dt,VolPrev))*exp(-dt*.693/max(.5,Mot[3].w));}
+  if(Mot[0].w>.004){float3 s1=Mot[0].xyz,s0=PrevValid>.5?Mot[1].xyz:s1;float dist=length(s1-s0);if(dist>2.5){s0=s1;dist=0;}float la=Mot[1].w+.3;
+   // en roulant, l'air rabat la fumee sur le pare-brise : elle le remonte et quitte la voiture au bord du toit
+   float vf=dot(P[4].xyz,P[3].xyz),file=Mot[3].y>0?saturate((vf-2.5)/6):0,haut=max(P[1].z+P[4].w+.20-Mot[0].z,.2);la+=file*1.1;
+   if(all(w>min(s0,s1)-la-.2)&&all(w<max(s0,s1)+la+.2)){int seg=min(10,max(1,int(ceil(dist/.12))));if(file>0)seg=12;float fp=0;
+    for(int s=0;s<seg;s++){float u=frac((s+.5)*.618034)*file;float3 d=w-lerp(s0,s1,(s+.5)/seg)-float3(0,0,haut*smoothstep(0,.75,u))+P[3].xyz*(1.05*u);float ax=dot(d,P[2].xyz),al=dot(d,P[3].xyz),ho=max(abs(ax)-Mot[1].w,0);
+     float4 g=Noise4(float3(ax*3.4,Time*1.7,3.7)); // plusieurs fuites, qui se deplacent et respirent
+     fp+=exp(-ho*ho/.02-al*al/.022-d.z*d.z/.012)*smoothstep(.30,.72,g.x)*(.5+g.y);}
+    fp*=1+file*min(vf,30)*.16;su+=fp/seg*Mot[0].w*dt*26;m.y+=fp/seg*Mot[0].w*dt*9;}}}
+ if(TrafficStrength>0){float de=exp(-dt*TrafficStrength*(8*DansObstacle(w)+Diluer(w,H)));m*=de;su*=de;}U4[id]=clamp(m,0,float4(6,2,12,6));US[id]=clamp(su,0,5);
 }
 // ------------------------------------------------------------------ trainee monde
 [numthreads(8,8,4)]void TrailStep(uint3 id:SV_DispatchThreadID){
- float3 w=TrailO+(float3(id)+.5)*TH;float dt=SimDelta;float4 f=0;float te=0;
+ float3 w=TrailO+(float3(id)+.5)*TH;float dt=SimDelta;float4 f=0;float te=0,su=0;
  if(any(w<BMin-2)||any(w>BMax+2)){U4[id]=0;UD[id]=0;return;}
- if(Reset<.5){float3 v=TrailSample(w,TrailPrev).yzw;f=TrailSample(w-v*dt,TrailPrev);te=TerreLoin(w-v*dt,TrailPrev)*exp(-dt*.693/max(.5,TerreDemiVie*1.3));
+ if(Reset<.5){float3 v=TrailSample(w,TrailPrev).yzw;f=TrailSample(w-v*dt,TrailPrev);te=TerreLoin(w-v*dt,TrailPrev)*exp(-dt*.693/max(.5,TerreDemiVie*1.3));su=SuieLoin(w-v*dt,TrailPrev)*exp(-dt*.693/max(.5,Mot[3].w));
   f.x*=exp(-dt*SmokeDecay(w));f.yzw*=exp(-dt*.18*AirDrag);
-  float3 e=min(w-TrailO,TrailO+TN*TH-w);{float bo=1-dt*2*(1-smoothstep(4,14,min(e.x,e.y)));f.x*=bo;te*=bo;}
-  if(f.x+te>.00005){float t=Time*MotionSpeed;float3 ph=w*float3(.72,.68,.86)/max(.4,TurbulenceScale)+float3(-.30*t,.40*t,.25*t),ss=sin(ph),cc=cos(ph);
+  float3 e=min(w-TrailO,TrailO+TN*TH-w);{float bo=1-dt*2*(1-smoothstep(4,14,min(e.x,e.y)));f.x*=bo;te*=bo;su*=bo;}
+  if(f.x+te+su>.00005){float t=Time*MotionSpeed;float3 ph=w*float3(.72,.68,.86)/max(.4,TurbulenceScale)+float3(-.30*t,.40*t,.25*t),ss=sin(ph),cc=cos(ph);
    float3 cu=float3(ss.y*cc.z,ss.z*cc.x,ss.x*cc.y);float up=UpperPlume(w);
    float3 p2=w*float3(1.7,1.6,1.35)/max(.4,TurbulenceScale)+float3(.65*t,-.45*t,.6*t),sf=sin(p2),cf=cos(p2);
    cu+=float3(sf.y*cf.z,sf.z*cf.x,sf.x*cf.y)*(.25+up*.6);
-   f.yzw+=(cu*(.70*lerp(LowerTurbulence,UpperTurbulence,up)*saturate((f.x+te)*20))+float3(0,0,(.16+.16*saturate(f.x*4))*UpperLift*lerp(1,.55,up)*(f.x+te*.12)/max(f.x+te,.0001)))*dt;
+   f.yzw+=(cu*(.70*lerp(LowerTurbulence,UpperTurbulence,up)*saturate((f.x+te+su)*20))+float3(0,0,(.16+.16*saturate(f.x*4))*UpperLift*lerp(1,.55,up)*(f.x+te*.12+su*3)/max(f.x+te+su,.0001)))*dt;
    f.yz+=float2(WindX,WindY)*(1-exp(-dt*.18*AirDrag));
-   if(TrafficStrength>0){f.yzw=lerp(f.yzw,Bousculer(w,f.yzw,dt,TH*.5,SOL),min(TrafficStrength,1));float de=exp(-dt*TrafficStrength*(8*DansObstacle(w)+Diluer(w,TH)));f.x*=de;te*=de;}f.yzw*=min(1,7/max(length(f.yzw),.001));}}
+   if(TrafficStrength>0){f.yzw=lerp(f.yzw,Bousculer(w,f.yzw,dt,TH*.5,SOL),min(TrafficStrength,1));float de=exp(-dt*TrafficStrength*(8*DansObstacle(w)+Diluer(w,TH)));f.x*=de;te*=de;su*=de;}f.yzw*=min(1,7/max(length(f.yzw),.001));}}
  float wt=FineWeight(w,VolO);
- if(wt>0){float mass=0,mt=0;float3 mo=0;
-  for(int i=0;i<8;i++){float3 p=(w+(float3(i&1,(i>>1)&1,i>>2)-.5)*.25-VolO)/H-.5;float4 g=Grid(SMat,p);float d=min(g.x,4),q=min(g.w,4);mass+=d;mt+=q;mo+=Grid(SVel,p).xyz*(d+q);}
-  float3 v=mo/max(mass+mt,.0001);v*=min(1,4/max(length(v),.0001));f=lerp(f,float4(mass/8,v),wt);te=lerp(te,mt/8,wt);}
- U4[id]=f.x+te<.00005?0:f;UD[id]=te<.00005?0:te;
+ if(wt>0){float mass=0,mt=0,ms=0;float3 mo=0;
+  for(int i=0;i<8;i++){float3 p=(w+(float3(i&1,(i>>1)&1,i>>2)-.5)*.25-VolO)/H-.5;float4 g=Grid(SMat,p);float d=min(g.x,4),q=min(g.w,4),u=min(SuiePres(p),4);mass+=d;mt+=q;ms+=u;mo+=Grid(SVel,p).xyz*(d+q+u);}
+  float3 v=mo/max(mass+mt+ms,.0001);v*=min(1,4/max(length(v),.0001));f=lerp(f,float4(mass/8,v),wt);te=lerp(te,mt/8,wt);su=lerp(su,ms/8,wt);}
+ U4[id]=f.x+te+su<.00005?0:f;UD[id]=float2(te<.00005?0:te,su<.00005?0:su);
 }
 [numthreads(4,4,3)]void OccTrail(uint3 id:SV_DispatchThreadID){ // blocs de 4 m, avec marge
  int3 b=id*8;float3 w=TrailO+float3(b)*TH;if(any(w>BMax+2)||any(w+4<BMin-2)){U1[id]=0;return;}
  float m=0;// une lecture filtree couvre 8 mailles : 125 lectures au lieu de 1000
- [loop]for(int z=0;z<5&&m<.00013;z++)[loop]for(int y=0;y<5;y++)[loop]for(int x=0;x<5;x++){float3 u=(float3(b)+float3(x,y,z)*2)/TN;m=max(m,STrail.SampleLevel(L,u,0).x+(AvecTerre>.5?STerre.SampleLevel(L,u,0):0));}
+ [loop]for(int z=0;z<5&&m<.00013;z++)[loop]for(int y=0;y<5;y++)[loop]for(int x=0;x<5;x++){float3 u=(float3(b)+float3(x,y,z)*2)/TN;m=max(m,STrail.SampleLevel(L,u,0).x+(AvecTerre>.5?STerre.SampleLevel(L,u,0).x:0)+(MOTEUR?STerre.SampleLevel(L,u,0).y:0));}
  U1[id]=m>=.00013?1:0;
 }
 [numthreads(4,4,4)]void OccFine(uint3 id:SV_DispatchThreadID){ // blocs de 1 m
- int3 b=id*8;float m=0;[loop]for(int z=0;z<5&&m<.00013;z++)[loop]for(int y=0;y<5;y++)[loop]for(int x=0;x<5;x++){float4 q=SMat.SampleLevel(L,(float3(b)+float3(x,y,z)*2)/N,0);m=max(m,q.x+q.w);}
+ int3 b=id*8;float m=0;[loop]for(int z=0;z<5&&m<.00013;z++)[loop]for(int y=0;y<5;y++)[loop]for(int x=0;x<5;x++){float4 q=SMat.SampleLevel(L,(float3(b)+float3(x,y,z)*2)/N,0);m=max(m,q.x+q.w+(MOTEUR?SSuie.SampleLevel(L,(float3(b)+float3(x,y,z)*2)/N,0):0));}
  float3 w=VolO+float3(id);if(m<.00013&&(any(id.xy<3)||any(id.xy>12)||id.z<1||id.z>6)){ // bord : la trainee peut apparaitre
   for(int i=0;i<8;i++)m=max(m,F1(SOcc,int3((w+float3(i&1,(i>>1)&1,i>>2)*.999-TrailO)/4)));}
  U1[id]=m>=.00013?1:0;
 }
 // ------------------------------------------------------------------ densite, lumiere
 // Matiere : fumee formee + un peu de fumee naissante, pour qu'elle s'epaississe au lieu d'apparaitre.
-float2 Matiere(float3 w){ // x fumee, y terre
- float wt=FineWeight(w,VolO);float2 far=wt<.999?float2(TrailSample(w,TrailO).x,TerreLoin(w,TrailO)):0;if(wt<=0)return far;
- float4 m=SMat.SampleLevel(L,(w-VolO)/EXT,0);return lerp(far,float2(min(m.x+m.z*Young,4),min(m.w,4)),wt);
+float3 Matiere(float3 w){ // x fumee, y terre, z moteur
+ float wt=FineWeight(w,VolO);float3 far=wt<.999?float3(TrailSample(w,TrailO).x,TerreLoin(w,TrailO),SuieLoin(w,TrailO)):0;if(wt<=0)return far;
+ float4 m=SMat.SampleLevel(L,(w-VolO)/EXT,0);return lerp(far,float3(min(m.x+m.z*Young,4),min(m.w,4),MOTEUR?min(SSuie.SampleLevel(L,(w-VolO)/EXT,0),4):0),wt);
 }
-float BaseDensity(float3 w){float2 m=Matiere(w);return m.x+m.y*TerreOpacite;}
+float BaseDensity(float3 w){float3 m=Matiere(w);return m.x+m.y*TerreOpacite+m.z*Mot[2].w;}
 float3 FlowAt(float3 w){float wt=FineWeight(w,VolO);float3 v=0;if(wt<.999)v=TrailSample(w,TrailO).yzw;
  if(wt>0)v=lerp(v,SVel.SampleLevel(L,(w-VolO)/EXT,0).xyz,wt);return v*min(1,5/max(length(v),.001));}
 float Coeur(float b){return 1-exp(-b*2.1);}                 // epaisseur douce : jamais un mur
@@ -238,8 +261,8 @@ float Volutes(float3 w,float foot,float mince){
 // Fumee qui roule avec le pneu : un anneau epais contre le flanc exterieur, dont les rubans tournent
 // avec la gomme et s'enroulent aussi sur eux-memes. Il ne depasse pas du passage de roue.
 float Rouleau(float3 w,float foot,out float cr,out float creuse){cr=1;creuse=1;float r0=0;if(Roule.z<=0)return 0;
- for(int k=2;k<4;k++){float e=P[10+k].w;if(e<.004)continue;float3 q=w-P[10+k].xyz-float3(0,0,.11);if(dot(q,q)>.45)continue;
-  float o=k==2?-1:1,gl=GlisseLat(k),cote=saturate((-gl*o-.6)/3.); // 1 = ce flanc est du cote ou la fumee reste
+ for(int k=0;k<4;k++){float e=P[10+k].w;if(e<.004)continue;float3 q=w-P[10+k].xyz-float3(0,0,.11);if(dot(q,q)>.45)continue;
+  float o=(k&1)?1:-1,gl=GlisseLat(k),cote=saturate((-gl*o-.6)/3.); // 1 = ce flanc est du cote ou la fumee reste
   float bande=.45*(1-saturate((abs(gl)-.6)/3.));                                                           // burnout droit : seulement la bande
   if(cote<.02&&bande<.02)continue;
   float x=dot(q,P[2].xyz)*o,y=dot(q,P[3].xyz)*Roule.x,z=q.z,r=length(float2(y,z));      // x : vers l'exterieur
@@ -261,10 +284,10 @@ float Rouleau(float3 w,float foot,out float cr,out float creuse){cr=1;creuse=1;f
 float HorsCaisse(float3 w){float3 q=w-P[1].xyz;float x=abs(dot(q,P[2].xyz))-Caisse.x,y=abs(dot(q,P[3].xyz))-Caisse.y,z=w.z-SOL;
  if(x>.36||y>.1||z<.20||z>1.1)return 1;
  float k=smoothstep(.20,.34,z)*(1-smoothstep(.78,1.08,z))*(1-smoothstep(.03,.34,x))*(1-smoothstep(-.18,.08,y));
- for(int i=2;i<4;i++){float3 r=w-P[10+i].xyz-float3(0,0,.11);k*=smoothstep(.39,.50,length(float2(dot(r,P[3].xyz),r.z)));}
+ for(int i=0;i<4;i++){if(i<2&&P[10+i].w<=.004)continue;float3 r=w-P[10+i].xyz-float3(0,0,.11);k*=smoothstep(.39,.50,length(float2(dot(r,P[3].xyz),r.z)));}
  return 1-k*Caisse.z;}
-float Density(float3 w,float foot,out float dl,out float terre){dl=1;terre=0;float cr,cz,ro=Rouleau(w,foot,cr,cz);
- float2 ma=Matiere(w);ma.y*=TerreOpacite;terre=ma.y/max(ma.x+ma.y,1e-5);float base=max(0,ma.x+ma.y-.0015);if(base<=0){dl=cr;return ro;}
+float Density(float3 w,float foot,out float dl,out float terre,out float suie){dl=1;terre=0;suie=0;float cr,cz,ro=Rouleau(w,foot,cr,cz);
+ float3 ma=Matiere(w);ma.y*=TerreOpacite;ma.z*=MOTEUR?Mot[2].w:0;terre=ma.y/max(ma.x+ma.y+ma.z,1e-5);suie=ma.z/max(ma.x+ma.y+ma.z,1e-5);float base=max(0,ma.x+ma.y+ma.z-.0015);if(base<=0){dl=cr;return ro;}
  float up=UpperPlume(w),co=Coeur(base);
  // le bruit est entraine par l'air : deux couches decalees dans le temps, fondues l'une dans l'autre
  float3 v=FlowAt(w);const float T=1.1;float ta=Time*MotionSpeed/T,a=frac(ta),b=frac(ta+.5);float wa=1-abs(2*a-1);
@@ -274,18 +297,18 @@ float Density(float3 w,float foot,out float dl,out float terre){dl=1;terre=0;flo
  float lo=lerp(.44,lerp(.27,.20,terre),smoothstep(0,.6,co))+up*UpperErosion*(1-terre)-.02*terre,ba=lerp(.29,.33,terre)/max(.25,BillowContrast);
  float m=saturate((n-lo)/ba);m=m*m*(3-2*m)*.65+m*.35;if(m<=0){dl=cr;return ro;}
  dl=lerp(1,clamp(.60+(n-.5)*2.6,.08,1.15),.74*ShadowStrength);        // creux un peu plus sombres, cretes claires
- dl*=cr;return co*(.6+.4*co)*m*1.55*cz*HorsCaisse(w)+ro;
+ dl*=cr;return co*(.6+.4*co)*m*1.55*cz*lerp(HorsCaisse(w),1,suie)+ro;
 }
 [numthreads(8,8,8)]void Light(uint3 id:SV_DispatchThreadID){ // demi-resolution : epaisseur traversee vers la lumiere
  float3 w=VolO+(float3(id)+.5)*H*2;if(BaseDensity(w)<.0005&&w.z>SOL+.6){U1[id]=1;return;} // pres du sol on la calcule partout : elle sert a l'ombre portee
  float s=0;for(int j=1;j<=6;j++){float c=Coeur(BaseDensity(w+LightDir*(j*.3-.1)));s+=c*(.6+.4*c)*.3;}U1[id]=exp(-s*1.7*ShadowStrength);
 }
 float LightAt(float3 w){float wt=FineWeight(w,VolO),fine=1;if(wt>0)fine=SLight.SampleLevel(L,(w-VolO)/EXT,0);if(wt>.999)return fine;
- float a=Coeur(TrailSample(w+LightDir*.7,TrailO).x),b=Coeur(TrailSample(w+LightDir*1.7,TrailO).x);return lerp(exp(-(a*(.6+.4*a)*.9+b*(.6+.4*b)*1.1)*1.7*ShadowStrength),fine,wt);}
+ float a=Coeur(TrailSample(w+LightDir*.7,TrailO).x+SuieLoin(w+LightDir*.7,TrailO)*Mot[2].w),b=Coeur(TrailSample(w+LightDir*1.7,TrailO).x+SuieLoin(w+LightDir*1.7,TrailO)*Mot[2].w);return lerp(exp(-(a*(.6+.4*a)*.9+b*(.6+.4*b)*1.1)*1.7*ShadowStrength),fine,wt);}
 // La lumiere rebondit beaucoup dans une fumee claire : trois diffusions de plus en plus douces.
 // La terre absorbe davantage : ombres plus franches, moins de rebonds.
 float3 Eclaire(float3 p,float dl,float te){float t=max(LightAt(p),1e-4);float d=lerp(t*.52+pow(t,.38)*.20+pow(t,.13)*.05,t*.78+pow(t,.38)*.20+.02,te);dl=lerp(dl,1+(dl-1)*1.7,te);
- float ciel=lerp(.58,1.05,saturate((p.z-SOL)/2.2));return float3(1,.985,.96)*(d*dl)+float3(.235,.245,.26)*ciel*lerp(1,dl,.5);}
+ float ciel=lerp(.58,1.05,saturate((p.z-SOL)/2.2));return float3(1,.985,.96)*Jour.rgb*(d*dl)+float3(.235,.245,.26)*Voute.rgb*ciel*lerp(1,dl,.5);}
 // ------------------------------------------------------------------ image
 float SceneZ(float2 uv){int2 p=clamp(int2(uv*FullSize),0,int2(FullSize)-1);float r=SDepth.Load(int3(p,0))-DepthAB.y;
  float z=DepthAB.x/(abs(r)<1e-9?1e-9:r);return z<=0||z>100000?100000:z;}
@@ -325,12 +348,13 @@ float4 March(float2 uv,float surfZ,float jit){
   if(oc<.5){float3 face=o+(float3(bl)+float3(ray.x>=0,ray.y>=0,ray.z>=0))*bs,nx=(face-pr)/sr;
    float j=max(.002,min(nx.x,min(nx.y,nx.z))+.001);if(!fine&&travel<fe)j=min(j,fe-travel+.0002);travel+=j;continue;}
   float fsz=lerp(.17,.5,smoothstep(20,80,travel))*clamp(FarStepScale,.6,2),st=fine?fs:fsz,ds=min(ex-travel,st);
-  if(fine)for(int k=2;k<4;k++){float3 r=pr-P[10+k].xyz-float3(0,0,.11);if(P[10+k].w>.004&&dot(r,r)<.5)ds=min(ds,.045);} // pas fin pres du pneu
+  if(fine)for(int k=0;k<4;k++){float3 r=pr-P[10+k].xyz-float3(0,0,.11);if(P[10+k].w>.004&&dot(r,r)<.5)ds=min(ds,.045);} // pas fin pres du pneu
   if(!fine&&travel<fe)ds=min(ds,fe-travel+.0002);
-  float3 p=cam+ray*(travel+jit*ds);travel+=ds;float dl,te,foot=max(st*.85,travel/(P[7].w*LowSize.y));
-  float d=Density(p,foot,dl,te)*(1-smoothstep(RenderDistance-8,RenderDistance,travel))*saturate((surf-(travel-(1-jit)*ds))/max(.03,SurfaceSoftness));
+  float3 p=cam+ray*(travel+jit*ds);travel+=ds;float dl,te,su,foot=max(st*.85,travel/(P[7].w*LowSize.y));
+  float d=Density(p,foot,dl,te,su)*(1-smoothstep(RenderDistance-8,RenderDistance,travel))*saturate((surf-(travel-(1-jit)*ds))/max(.03,SurfaceSoftness));
   if(d<.00001)continue;
-  float3 il3=Eclaire(p,dl,te)*amb*lerp(SmokeTint*lerp(float3(.95,.985,1.04),float3(1.01,1,.985),saturate(d*3)),poudre,max(te,SABLE*step(.02,te))); // fine, la fumee de gomme est bleutee ; epaisse, blanche
+  float noir=su*saturate(1.25-Mot[2].y*1.4); // plus elle est noire, moins la lumiere y rebondit
+  float3 il3=Eclaire(p,dl,max(te,noir))*amb*lerp(lerp(SmokeTint*lerp(float3(.95,.985,1.04),float3(1.01,1,.985),saturate(d*3)),Mot[2].rgb,su),poudre,max(te,SABLE*step(.02,te))); // fine, la fumee de gomme est bleutee ; epaisse, blanche
  
   float al=1-exp(-d*SmokeOpacity*ds*4.2);col+=tr*al*il3;tr*=1-al;if(tr<.012){tr=0;break;}}
  return float4(col,1-tr);
