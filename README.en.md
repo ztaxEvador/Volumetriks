@@ -45,6 +45,11 @@ Settings are explained in `volumetriks.ini` (in French) and reloaded in game.
 
 Building, measurements and details: [development notes](docs/DEVELOPPEMENT.md) (in French).
 
+## Contributors
+
+- [ztaxEvador](https://github.com/ztaxEvador): idea, direction and in-game testing
+- [Claude](https://claude.com/claude-code) (Anthropic): code writing
+
 ## Credits
 
 - [gta6-volumetric-drift-smoke](https://github.com/robin00795/gta6-volumetric-drift-smoke)

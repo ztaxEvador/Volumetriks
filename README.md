@@ -45,6 +45,11 @@ Les réglages sont expliqués dans `volumetriks.ini` et relus en jeu.
 
 Compilation, mesures et détails : [notes de développement](docs/DEVELOPPEMENT.md).
 
+## Contributeurs
+
+- [ztaxEvador](https://github.com/ztaxEvador) : idée, direction et essais en jeu
+- [Claude](https://claude.com/claude-code) (Anthropic) : écriture du code
+
 ## Crédits
 
 - [gta6-volumetric-drift-smoke](https://github.com/robin00795/gta6-volumetric-drift-smoke)
