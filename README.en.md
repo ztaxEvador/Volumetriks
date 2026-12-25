@@ -52,4 +52,4 @@ Building, measurements and details: [development notes](docs/DEVELOPPEMENT.md) (
 
 ---
 
-No licence is granted for now: please ask before reusing this code. Fan project, not affiliated with Rockstar Games or Take-Two.
+Free to reuse under the [MIT licence](LICENSE), except for the third-party parts listed in [NOTICE.md](NOTICE.md). Fan project, not affiliated with Rockstar Games or Take-Two.

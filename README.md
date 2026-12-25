@@ -52,4 +52,4 @@ Compilation, mesures et détails : [notes de développement](docs/DEVELOPPEMENT.
 
 ---
 
-Aucune licence n'est accordée pour l'instant : demandez avant de réutiliser ce code. Projet de fan, sans lien avec Rockstar Games ou Take-Two.
+Code réutilisable librement sous [licence MIT](LICENSE), sauf les parties d'autres auteurs listées dans [NOTICE.md](NOTICE.md). Projet de fan, sans lien avec Rockstar Games ou Take-Two.
