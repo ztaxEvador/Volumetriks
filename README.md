@@ -53,3 +53,4 @@ Compilation, mesures et détails : [notes de développement](docs/DEVELOPPEMENT.
 - Volumetric Drift Smoke (Cyberpunk 2077)
 - [MinHook](https://github.com/TsudaKageyu/minhook)
 - VISE
+- Les sons de [HBombs](https://steamcommunity.com/workshop/filedetails/?id=668552230) ont été utilisés
