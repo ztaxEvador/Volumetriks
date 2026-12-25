@@ -17,6 +17,8 @@ Français · [English](README.en.md)
 - **Avions de chasse** : condensation sur les ailes
 - **Souffle** qui projette véhicules, passants et objets
 
+![Trois variantes d'explosion](docs/explosions_variantes.png)
+
 | Feux | Pneus | Avion |
 |---|---|---|
 | ![Objets en feu](docs/feu.png) | ![Dérapage sur neuf surfaces](docs/surfaces.png) | ![Condensation](docs/avion.png) |

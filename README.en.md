@@ -17,6 +17,8 @@
 - **Fighter jets**: condensation over the wings
 - **Blast** that throws vehicles, pedestrians and objects
 
+![Three explosion variants](docs/explosions_variantes.png)
+
 | Fires | Tyres | Jet |
 |---|---|---|
 | ![Burning objects](docs/feu.png) | ![Skidding on nine surfaces](docs/surfaces.png) | ![Condensation](docs/avion.png) |
