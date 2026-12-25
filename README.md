@@ -21,14 +21,14 @@ Français · [English](README.en.md)
 |---|---|---|
 | ![Objets en feu](docs/feu.png) | ![Dérapage sur neuf surfaces](docs/surfaces.png) | ![Condensation](docs/avion.png) |
 
-## Installation
+## Prérequis
 
-**Prérequis :** GTA VI 1.0.2.1, VISE, carte NVIDIA RTX, **DLSS et Ray Reconstruction activés**. Testé avec Vodka. Ce dépôt ne fournit ni le jeu ni de lanceur.
+- GTA VI 1.0.2.1 sur PC (testé avec Vodka)
+- VISE
+- Carte NVIDIA RTX
+- **DLSS et Ray Reconstruction activés**
 
-1. Fermez le jeu et sauvegardez votre partie.
-2. Téléchargez la dernière [Release](../../releases).
-3. Copiez `volumetriks.asi` et `volumetriks.ini` dans le dossier `plugins`.
-4. Retirez `airstrike.asi` et `fumee_drift.asi` s'ils y sont.
+Ce dépôt ne fournit ni le jeu ni de lanceur.
 
 ## Utilisation
 

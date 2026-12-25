@@ -21,14 +21,14 @@
 |---|---|---|
 | ![Burning objects](docs/feu.png) | ![Skidding on nine surfaces](docs/surfaces.png) | ![Condensation](docs/avion.png) |
 
-## Installation
+## Requirements
 
-**Requirements:** GTA VI 1.0.2.1, VISE, an NVIDIA RTX card, **DLSS and Ray Reconstruction enabled**. Tested with Vodka. This repository provides neither the game nor a launcher.
+- GTA VI 1.0.2.1 on PC (tested with Vodka)
+- VISE
+- NVIDIA RTX graphics card
+- **DLSS and Ray Reconstruction enabled**
 
-1. Close the game and back up your save.
-2. Download the latest [Release](../../releases).
-3. Copy `volumetriks.asi` and `volumetriks.ini` into the `plugins` folder.
-4. Remove `airstrike.asi` and `fumee_drift.asi` if they are there.
+This repository provides neither the game nor a launcher.
 
 ## How to use
 
