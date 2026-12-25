@@ -49,7 +49,3 @@ Compilation, mesures et détails : [notes de développement](docs/DEVELOPPEMENT.
 - Volumetric Drift Smoke (Cyberpunk 2077)
 - [MinHook](https://github.com/TsudaKageyu/minhook)
 - VISE
-
----
-
-Code réutilisable librement sous [licence MIT](LICENSE), sauf MinHook (BSD) et les dessins du menu ([détails](NOTICE.md)). Projet de fan, sans lien avec Rockstar Games ou Take-Two.
