@@ -52,4 +52,4 @@ Building, measurements and details: [development notes](docs/DEVELOPPEMENT.md) (
 
 ---
 
-Free to reuse under the [MIT licence](LICENSE), except for the third-party parts listed in [NOTICE.md](NOTICE.md). Fan project, not affiliated with Rockstar Games or Take-Two.
+Free to reuse under the [MIT licence](LICENSE), except for MinHook (BSD) and the menu artwork ([details](NOTICE.md)). Fan project, not affiliated with Rockstar Games or Take-Two.
