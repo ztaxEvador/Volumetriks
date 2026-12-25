@@ -1,0 +1,7 @@
+# sons d'autres auteurs (HBombs / GBombs) : ne pas publier
+volumetriks_sounds/
+# fabriqué par src/build.bat (le .asi se publie dans les Releases)
+*.asi
+src/out/
+src/shaders*.h
+*.log
