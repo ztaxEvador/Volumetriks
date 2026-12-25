@@ -2,7 +2,7 @@
 
 **Explosions, feux et fumées volumétriques pour GTA VI sur PC, avec frappe aérienne et bombe nucléaire à l'échelle réelle.**
 
-Ce mod a été créé avec l'IA (Claude, d'Anthropic).
+Ce mod a été créé avec l'IA
 
 Français · [English](README.en.md)
 
