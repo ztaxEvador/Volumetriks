@@ -2,6 +2,7 @@
 // un chou-fleur. Les bosses suivent un mouvement calcule : le chapeau s'enroule sur lui-meme, le pied monte, la nappe s'etale.
 // Dimensions : lois d'echelle de commun.hpp. Nk0 : feu, altitude du chapeau, son rayon, rayon du pied ; Nk1 : nappe, onde, chaleur, feu maximal.
 #define T_ Age
+#define Brume pad0 // dose de brouillard (NukeFog)
 Texture2D<float4> SRel:register(t17);
 // Relief : les volumes sont poses sur le sol. Leur hauteur se compte depuis le terrain, de moins en moins en montant.
 // RA : coin de la carte, 1/taille, dosage (0 : terrain plat) ; RB : hauteur ou le relief ne compte plus, plus bas, plus haut, maille.
@@ -64,6 +65,26 @@ float Soleil(float3 q,float ech,float foot){float s=0,x=0;float3 p;float n,v;
  float hc=Nk0.y-Nk0.z*.2;if(q.z<hc){float3 c=q+LightDir*((hc-q.z)/max(LightDir.z,.1))-float3(Axe(Nk0.y),0);s+=2.2*(1-smoothstep(Nk0.z*.55,Nk0.z*1.25,length(c.xy)))*smoothstep(0,Nk0.z*.5,hc-q.z)*saturate((T_-4)/10);}
  if(RA.w>0&&q.z<RB.z)s+=2*smoothstep(0,60,Rel(q.xy+LightDir.xy*250).x-q.z-LightDir.z*250-Rel(q.xy).x);
  return exp(-s*.55*ShadowStrength);}
+// Brouillard : poussiere fine soulevee par le souffle, en suspension tout autour, bien plus loin et plus haut que la nappe. Il suit le
+// front de l'onde et le relief, glisse avec le vent et derive en bancs. "tm" : distance du champignon, qui partage le brouillard entre
+// ce qui est devant lui (F1, T1) et ce qui est derriere (F2, T2).
+float RBrume(){return min(Nk1.y,Nk1.x*2.6);}
+void Brouillard(float3 cam,float3 ray,float surf,float tm,float jit,float3 ciel,float lum,float3 feuC,out float3 F1,out float T1,out float3 F2,out float T2){
+ F1=F2=0;T1=T2=1;float R=RBrume(),dose=Brume*smoothstep(.8,10,T_)*lerp(1,.55,smoothstep(120,500,T_));if(dose<.01)return;
+ float H=55+Nk1.x*.045,z0=min(RB.y*RA.w,0),z1=max(RB.z*RA.w,0)+H*5;float2 v=Wind*min(T_,600)*.25,c=cam.xy-v;
+ float a=max(dot(ray.xy,ray.xy),1e-8),b=dot(c,ray.xy),D=b*b-a*(dot(c,c)-R*R);if(D<=0)return;D=sqrt(D);
+ float iz=1/(abs(ray.z)<1e-5?1e-5:ray.z),za=(z0-Jupe()-cam.z)*iz,zb=(z1-cam.z)*iz,ta=max(0,max((-b-D)/a,min(za,zb))),tb=min(surf,min((-b+D)/a,max(za,zb)));if(tb<=ta)return;
+ float hc=Nk0.y-Nk0.z*.2,cr=Nk0.z,avant_=ta;const int N=16;
+ [loop]for(int i=0;i<N;i++){float u1=(i+1.)/N,fin=ta+(tb-ta)*u1*u1,ds=fin-avant_,t=avant_+ds*jit;float3 q=cam+ray*t;float2 g=q.xy-v;
+  float z=max(q.z-Rel(q.xy).x,0),bord=length(g)/R;
+  float n=Noise4(float3(g/(H*7)+Seed,T_*.012)).x*.65+Noise4(float3(g/(H*2.3),z/(H*2)-T_*.02+Seed)).y*.35;
+  float h=H*(.40+.95*n)*lerp(1,.5,smoothstep(.4,1,bord)),d=exp(-z/h)*(.35+1.3*smoothstep(.3,.72,n))*(1-smoothstep(.25,1,bord+.45*(n-.5)+.35*(Noise4(float3(g/(R*.45),Seed+7)).z-.5)));
+  float al=1-exp(-d*dose*ds/420);
+  if(al>1e-4){float2 o=q.xy+LightDir.xy*((hc-q.z)/max(LightDir.z,.1))-Axe(Nk0.y);float ombre=1-.75*(1-smoothstep(cr*.55,cr*1.25,length(o)))*saturate((T_-4)/10);
+   float3 w=q-feuC;float fw=saturate(dot(ray,LightDir));
+   float3 lit=float3(.62,.55,.45)*ciel*(Voute.rgb*.36+Sol.rgb*float3(1.017,1,.975)*ombre*(.55+.7*fw*fw*fw*fw))+float3(1,.45,.14)*Nk1.z*lum*14*Nk1.w*Nk1.w/(dot(w,w)+Nk1.w*Nk1.w*2)*FireBrightness;
+   float k=saturate((tm-avant_)/max(ds,1e-3)),a1=al*k,a2=al*(1-k);F1+=T1*a1*lit;T1*=1-a1;F2+=T2*a2*lit;T2*=1-a2;}
+  avant_=fin;}}
 float4 MarchNuke(float2 uv,float surfZ,float jit){
  float3 rd=RayDir(uv);float il=1/length(rd);float3 ray=rd*il;float surf=surfZ>=99000?1e6:surfZ/il;
  float3 amb=SAmb.Load(int4(0,0,0,0)).rgb;float lum=max(dot(amb,float3(.2126,.7152,.0722)),.15);
@@ -102,6 +123,9 @@ float4 MarchNuke(float2 uv,float surfZ,float jit){
    float al=saturate(k*.5*smoothstep(.7,1.6,T_)*(1-smoothstep(3.5,9,T_)));col+=tr*al*ciel*1.25;tr*=1-al*.8;}}
  // perspective aerienne : au loin le nuage prend la teinte de l'air
  {float loin=(1-exp(-length(feuC-cam)/45000))*.55;col=lerp(col,amb*float3(2.0,2.6,3.7)*(1-tr),loin);}
+ // brouillard devant et derriere le champignon
+ {float3 F1,F2;float T1,T2;Brouillard(cam,ray,surf,Zw>1e-4?Zm/Zw:surf,frac(jit+.37),ciel,lum,feuC,F1,T1,F2,T2);float cache=(1-T1)+T1*tr*(1-T2);
+  if(cache>1e-4){Loin(min(surf,max(length(feuC.xy-cam.xy)*.6,60)),cache);col=F1+T1*(col+tr*F2);tr*=T1*T2;}}
  // sol vitrifie autour du point zero
  if(surf<60000&&T_>.4){float3 q=cam+ray*surf;float rq=length(q.xy),R=Rf*1.7;if(rq<R*1.5&&abs(q.z-Rel(q.xy).x)<Jupe()){
    float n=Noise4(float3(q.xy/(R*.14),Seed)).x*.65+Noise4(float3(q.xy/(R*.035),Seed)).y*.35;

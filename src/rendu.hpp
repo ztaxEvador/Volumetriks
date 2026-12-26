@@ -242,7 +242,7 @@ struct Moteur{
   c.Center=re.loc(t.pos);c.H=d.h;if(!nuc){c.VolO=d.origine();c.GridN=V{float(d.nx),float(d.ny),float(d.nz)};}
   V dir=re.vec(t.dir);c.BombDir[0]=dir.x;c.BombDir[1]=dir.y;c.BombDir[2]=dir.z;c.BombDir[3]=dot(t.dir,t.dir)>.5f?1.f:0.f;
   c.Air=t.air?1.f:0.f;c.NImp=float(t.n);for(int i=0;i<t.n&&i<NB_BOMBES;i++){V p=re.loc(t.impact[i]);c.Imp[i][0]=p.x;c.Imp[i][1]=p.y;c.Imp[i][2]=p.z;c.Imp[i][3]=t.quand[i];}
-  if(nuc){c.FireRadius=g.FireballRadius;Nuke n=nuke_etat(t.kt,t.age);c.Nk0[0]=n.feu;c.Nk0[1]=n.hauteur;c.Nk0[2]=n.chapeau;c.Nk0[3]=n.pied;c.Nk1[0]=n.poussiere;c.Nk1[1]=n.choc;c.Nk1[2]=n.chaleur;c.Nk1[3]=nuke_feu_max(t.kt);}
+  if(nuc){c.pad0=g.NukeFog;c.FireRadius=g.FireballRadius;Nuke n=nuke_etat(t.kt,t.age);c.Nk0[0]=n.feu;c.Nk0[1]=n.hauteur;c.Nk0[2]=n.chapeau;c.Nk0[3]=n.pied;c.Nk1[0]=n.poussiere;c.Nk1[1]=n.choc;c.Nk1[2]=n.chaleur;c.Nk1[3]=nuke_feu_max(t.kt);}
   else{static thread_local Formes F;F=Formes{};
    if(t.type==TIR){eclats(F,t);F.n[0].teinte=t.teinte;}else if(feu){gouttes(F,t);braises(F,t,g,t.echelle*2,c.Time);}else for(int i=0;i<t.n&&i<NB_BOMBES;i++)former(F,i,t,g);
    // tout passe dans le repere de la grille
@@ -274,7 +274,7 @@ struct Moteur{
    float x=.5f+.5f*cam.px*dot(p,cam.droite)/z,y=.5f-.5f*cam.py*dot(p,cam.haut)/z;o.unir({x,y,x+1e-5f,y+1e-5f});}
   if(derriere==8)return{};if(derriere)return{0,0,1,1};o.borner();return o.vide()?Zone{}:o;}
  static Zone zoneDe(const Const&c,const Tir&t,const Vol&v,const Camera&cam){const Zone tout{0,0,1,1};
-  if(t.type==NUCLEAIRE){if(c.Nk1[2]>.05f||t.age<40)return tout;float haut=c.Nk0[1]+c.Nk0[2]*1.2f+100,larg=std::max(c.Nk0[2]*1.45f,c.Nk1[0]*1.04f)+60,k=std::min(t.age,600.f)*.6f;
+  if(t.type==NUCLEAIRE){if(c.Nk1[2]>.05f||t.age<40)return tout;float haut=c.Nk0[1]+c.Nk0[2]*1.2f+100,larg=std::max(c.Nk0[2]*1.45f,c.Nk1[0]*2.65f)+60,k=std::min(t.age,600.f)*.6f;
    return vue(cam,t.pos+V{c.WindX*k*.5f,c.WindY*k*.5f,haut*.5f},std::sqrt(larg*larg*2+haut*haut*.25f)+k*2);}
   Repere re=v.gr.re;re.o=v.ancre;Zone z=vueBoite(cam,re,v.gr);
   if(t.type==TIR){if(!t.touche)for(int i=0;i<t.n;i++)if(t.age-t.quand[i]<.06f)z.unir(vue(cam,t.impact[i],3));for(int i=0;i<int(c.NEtin);i++)z.unir(vue(cam,re.monde(c.Et[i].p),.1f));return z;}

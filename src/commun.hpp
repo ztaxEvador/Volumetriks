@@ -87,7 +87,7 @@ struct Reglages{ // memes noms que dans airstrike.ini
  float JetVapor=1,JetVaporAmount=1;
  float TireBurst=1,RealSun=1,WaterBlast=1,CrashSmoke=1,CrashAmount=1,EngineSmoke=1,EngineAmount=1,RemoveEngineFx=1;
  float Volumetrics=1,SmokeDensity=1,DustDensity=1,PlumeScale=1,FireballRadius=9,PlumeDuration=35,SmokeHalfLife=22,
- ShockRadius=28,ShockSpeed=140,Buoyancy=1,Vorticity=1,WindX=2,WindY=.5f,FireBrightness=1,FlashPower=1,SmokeOpacity=1,SmokeBrightness=1,
+ ShockRadius=28,ShockSpeed=140,Buoyancy=1,Vorticity=1,WindX=2,WindY=.5f,FireBrightness=1,FlashPower=1,NukeFog=1,SmokeOpacity=1,SmokeBrightness=1,
  Resolution=.67f,PressureIterations=16,AfterDLSS=0,VramReserve=300,GpuBudget=5,DlssGuide=1,DlssJitter=1,Debug=0;
  Ciel ciel; // pas un reglage : mis a jour a chaque image
 };
@@ -111,7 +111,7 @@ inline Reglages lire_reglages(const std::filesystem::path&p){
  G(Power,0,10);G(ExplosionRadius,0,60);G(ExplosionType,0,63);G(SecondaryType,0,63);G(SecondaryRings,0,3);G(CameraShake,0,5);
  G(ImpulseStrength,0,80);G(ImpulseRadius,0,80);G(Sounds,0,1);G(RagdollStyle,0,2);G(SpinStrength,0,3);G(TrafficDensity,0,1);G(TrafficSeconds,0,600);G(SoundVolume,0,1);G(SoundDelay,0,1);G(GameSounds,0,1);G(ThrowPeds,0,1);G(ThrowObjects,0,1);G(ThrowPlayer,0,1);G(MaxThrown,0,3000);G(NukeThrowRange,100,8000);G(GroundWait,0,30);G(MoveStreamingFocus,0,1);
  G(TireSmoke,0,1);G(DirtDust,0,1);G(TireAmount,.2f,3);G(DustAmount,.2f,3);G(SmokeInteraction,0,2);G(RemoveTireFx,0,2);G(GunSmoke,0,1);G(GunAmount,.2f,3);G(RemoveGunFx,0,2);G(JetVapor,0,1);G(TireBurst,0,1);G(RealSun,0,1);G(WaterBlast,0,1);G(CrashSmoke,0,1);G(CrashAmount,.2f,2);G(EngineSmoke,0,1);G(EngineAmount,.2f,2);G(RemoveEngineFx,0,1);G(JetVaporAmount,.2f,3);G(Volumetrics,0,1);G(SmokeDensity,0,4);G(DustDensity,0,4);G(PlumeScale,.4f,2.5f);G(FireballRadius,4,16);G(PlumeDuration,8,180);G(SmokeHalfLife,3,120);
- G(ShockRadius,10,45);G(ShockSpeed,20,340);G(Buoyancy,0,3);G(Vorticity,0,3);G(WindX,-10,10);G(WindY,-10,10);G(FireBrightness,0,8);G(FlashPower,0,4);G(SmokeOpacity,.1f,4);G(SmokeBrightness,.1f,4);
+ G(ShockRadius,10,45);G(ShockSpeed,20,340);G(Buoyancy,0,3);G(Vorticity,0,3);G(WindX,-10,10);G(WindY,-10,10);G(FireBrightness,0,8);G(FlashPower,0,4);G(NukeFog,0,3);G(SmokeOpacity,.1f,4);G(SmokeBrightness,.1f,4);
  G(Resolution,.25f,1);G(PressureIterations,4,60);G(AfterDLSS,0,1);G(VramReserve,100,3000);G(GpuBudget,0,30);G(Debug,0,1);
 #undef G
  return r;}
