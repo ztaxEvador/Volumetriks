@@ -843,10 +843,10 @@ void VISE_CALL dessin_hud(void*,const vise_draw_api_v1*d){if(!d||!d->draw_rect)r
 }
 BOOL WINAPI DllMain(HMODULE h,DWORD r,LPVOID){if(r==DLL_PROCESS_ATTACH){moi_dll=h;DisableThreadLibraryCalls(h);}return TRUE;}
 VISE_PLUGIN_ENTRY(const vise_host_api_v1*host,vise_plugin_info_v1*info){
- vise::Host a(host);if(auto s=a.check();s!=VISE_OK)return s;if(hote)return VISE_ERR_ALREADY_REGISTERED;if(auto s=vise::fill_info(info,"volumetriks","6.0.0","volumetriks");s!=VISE_OK)return s;
+ vise::Host a(host);if(auto s=a.check();s!=VISE_OK)return s;if(hote)return VISE_ERR_ALREADY_REGISTERED;if(auto s=vise::fill_info(info,"volumetriks","6.0.2","volumetriks");s!=VISE_OK)return s;
  wchar_t b[1024];GetModuleFileNameW(moi_dll,b,1024);dossier=std::filesystem::path(b).parent_path();hote=a;graine^=uint32_t(GetTickCount64())*2654435761u;if(!graine)graine=1;
  if(auto s=a.register_tick(tick,nullptr,&h_tick);s!=VISE_OK){hote=vise::Host(nullptr);return s;}
- boom::dlss::plume.demarrer();journal("Volumetriks 6.0 charge");lire_options();lire_conf();
+ boom::dlss::plume.demarrer();journal("Volumetriks 6.0.2 charge");lire_options();lire_conf();
  carnet.remplir();carnet.lire(dossier/L"volumetriks_sols.txt");
  h_touche={};if(a.has_keyboard()&&a.register_key(sur_touche,nullptr,&h_touche)!=VISE_OK)h_touche={};
  h_hud={};if(a.has_overlay_draw()&&a.register_hud(dessin_hud,nullptr,&h_hud)!=VISE_OK)h_hud={};

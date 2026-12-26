@@ -40,7 +40,7 @@ inline Grille grille_de(const Tir&t,const Reglages&g){Grille d;d.re.o=t.pos;
  if(t.type==TIR){d.air=true;d.nx=d.ny=d.nz=t.touche&&!t.pneu?48:64;d.h=t.pneu?.060f:t.touche?.056f:.034f;return d;}
  if(t.type==BRASIER){d.nx=d.ny=64;d.nz=128;d.h=.175f*t.echelle*2;return d;}
  float R=g.FireballRadius*t.echelle*g.PlumeScale;bool frappe=dot(t.dir,t.dir)>.5f;
- if(!frappe&&t.style[0]==ACCIDENT){d.nx=d.ny=d.nz=80;d.h=.046f+.0024f*std::clamp(t.force[0],3.f,16.f);return d;} // un choc : fin et bas
+ if(!frappe&&t.style[0]==ACCIDENT){d.nx=d.ny=d.nz=80;d.h=.064f+.0026f*std::clamp(t.force[0],3.f,16.f);return d;} // un choc : fin et bas
  if(!frappe){d.air=t.air;d.nx=d.ny=d.nz=80;d.h=R/10.5f;return d;}
  if(t.n>1){V a=t.impact[t.n-1]-t.impact[0];a.z=0;if(len(a)>1){d.re.x=a*(1/len(a));d.re.y={-d.re.x.y,d.re.x.x,0};}}
  float loin=0;for(int i=0;i<t.n&&i<NB_BOMBES;i++)loin=std::max(loin,std::abs(d.re.loc(t.impact[i]).x));
@@ -63,8 +63,9 @@ template<class F> void hors_affichage(F f){travaux++;std::thread([f=std::move(f)
 inline HRESULT creer(ID3D12Device*dev,Tex&t,DXGI_FORMAT f,UINT w,UINT h,UINT d){D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};D3D12_RESOURCE_DESC r{};
  r.Dimension=d?D3D12_RESOURCE_DIMENSION_TEXTURE3D:D3D12_RESOURCE_DIMENSION_TEXTURE2D;r.Width=w;r.Height=h;r.DepthOrArraySize=UINT16(d?d:1);r.MipLevels=1;r.Format=f;r.SampleDesc.Count=1;r.Flags=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
  t.s=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;t.f=f;t.d3=d!=0;return dev->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&r,t.s,nullptr,IID_PPV_ARGS(&t.r));}
+struct Calque{ID3D12Resource*coul=nullptr,*loin=nullptr;float w=0,h=0;}; // explosions, feux et tirs d'une image : couleur, distance ; partie utilisee
 struct Moteur{
- enum{NOISE,CHOU,LOW,LOWZ,COPIE,NS};
+ enum{NOISE,CHOU,LOW,LOWZ,LOIN,COPIE,NS};
  enum{VEL,ADV,CURL,FORCED,DIV,PA,MA,MB,PRED,OCC,LIGHT,NV};
  enum Pass{Noise,Chou,Ambient,Debut,Advect,Curl,Confine,Diverge,Clear1,Rouge,Noir,Project,Predict,Transport,OccFine,Light,BoomCS,NukeCS,FeuCS,Compose,ComposeOut,NP};
  static constexpr UINT RING=16,PAR=4864,CBT=(sizeof(Const)+255)&~255u,PAS_CB=CBT*(NB_VOLUMES+12+9+1),MAX_PAS=12,MAX_PETITS=9;
@@ -128,7 +129,7 @@ struct Moteur{
   CloseHandle(ev);return bon_;}
  // Les textures a la taille de l'image, faites a l'avance elles aussi.
  bool tailler(UINT W,UINT H_,const Reglages&g,DXGI_FORMAT copie){UINT nlw=std::max(64u,UINT(W*g.Resolution)),nlh=std::max(64u,UINT(H_*g.Resolution));
-  if(!sh[LOW].r||nlw!=lw||nlh!=lh){lw=nlw;lh=nlh;if(!tex(sh[LOW],DXGI_FORMAT_R16G16B16A16_FLOAT,lw,lh,0)||!tex(sh[LOWZ],DXGI_FORMAT_R32_FLOAT,lw,lh,0))return false;}
+  if(!sh[LOW].r||nlw!=lw||nlh!=lh){lw=nlw;lh=nlh;if(!tex(sh[LOW],DXGI_FORMAT_R16G16B16A16_FLOAT,lw,lh,0)||!tex(sh[LOWZ],DXGI_FORMAT_R32_FLOAT,lw,lh,0)||!tex(sh[LOIN],DXGI_FORMAT_R16G16B16A16_FLOAT,lw,lh,0))return false;}
   if(copie!=DXGI_FORMAT_UNKNOWN&&(!sh[COPIE].r||fw!=W||fh!=H_||sh[COPIE].f!=copie)){if(!tex(sh[COPIE],copie,W,H_,0))return false;}fw=W;fh=H_;return true;}
  static size_t mailles(int x,int y,int z){return size_t(x)*y*z;}
  void liberer(Vol&v){for(int i=0;i<NV;i++)jeter(v.t[i]);v.tx=v.ty=v.tz=0;v.gr={};}
@@ -319,9 +320,12 @@ struct Moteur{
    c.Zone[0]=float(x0);c.Zone[1]=float(y0);c.Zone[2]=float(x1);c.Zone[3]=float(y1);constantes(l,k,c);k++;int m=v->mPing?MB:MA;lectures(l,*v,m);
    if(!mesure_faite||image-mesure>=6){passe(l,*v,Ambient,{&ambiante},1,1,1);mesure=image;mesure_faite=true;} // la lumiere ambiante change lentement
    if(premier){passe(l,*v,Debut,{&sh[LOW],&sh[LOWZ]},(ew+7)/8,(eh+7)/8,1);premier=false;}
-   passe(l,*v,nuc?NukeCS:t->type==BRASIER||t->type==TIR?FeuCS:BoomCS,{&sh[LOW]},(x1-x0+7)/8,(y1-y0+7)/8,1);dernier=v;}
+   passe(l,*v,nuc?NukeCS:t->type==BRASIER||t->type==TIR?FeuCS:BoomCS,{&sh[LOW],&sh[LOIN]},(x1-x0+7)/8,(y1-y0+7)/8,1);dernier=v;}
   if(dernier){c.Zone[0]=total.x0*ew;c.Zone[1]=total.y0*eh;c.Zone[2]=total.x1*ew;c.Zone[3]=total.y1*eh;constantes(l,NB_VOLUMES+MAX_PAS+MAX_PETITS,c);}}
  Vol*dernier=nullptr;
+ // Le calque de cette image, pret a etre lu par la fumee des pneus. Vide si rien n'a ete dessine.
+ Calque calque(ID3D12GraphicsCommandList*l){if(!dernier)return{};D3D12_RESOURCE_BARRIER b[2]{};UINT n=0;const auto s=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  for(int i:{LOW,LOIN})if(sh[i].s!=s){b[n].Transition={sh[i].r.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,sh[i].s,s};sh[i].s=s;n++;}if(n)l->ResourceBarrier(n,b);return{sh[LOW].r.Get(),sh[LOIN].r.Get(),float(ew),float(eh)};}
  // Avant le DLSS : rend une copie de l'image avec l'explosion. L'image du jeu n'est pas touchee.
  ID3D12Resource* avant(ID3D12GraphicsCommandList*l,ID3D12Resource*coul,ID3D12Resource*pr,const std::vector<Tir>&tirs,const Camera&cam,const Reglages&g,const Monde&mo={}){
   scene=coul;prof=pr;dessine(l,tirs,cam,g,mo);if(!dernier)return nullptr;auto&c=sh[COPIE];lectures(l,*dernier,dernier->mPing?MB:MA);passe(l,*dernier,Compose,{&c},(fw+7)/8,(fh+7)/8,1);

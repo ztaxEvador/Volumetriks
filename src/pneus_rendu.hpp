@@ -23,7 +23,7 @@ struct Matiere{ // memes noms que dans la version Cyberpunk
 struct alignas(16) Const{
  F4 P[14],PrevWheel[4],WheelAct;
  V VolO;float SimDelta;V VolPrev;float SimYaw;V TrailO;float Time;V TrailPrev;float AmbK;V BMin;float NObs;V BMax;float Reset;
- float LowW,LowH,FullW,FullH,DepthA,DepthB,PrevValid,Debug;V LightDir;float SurfaceSoftness;Matiere R;V Tint;float TintSuivi;float BurnJet,AmbGain,Young=.05f,Image=0;F4 Roule,Caisse,Terre,TeinteTerre;float AvecTerre,NSouf,TerreDemiVie,TerreOpacite;F4 Obs[NB_OBSTACLES*4],Souf[NB_SOUFFLES],SoufV[NB_SOUFFLES];F4 Gx,Gcadre,Gteinte[NB_NATURES],Gr[NB_GRAINS*2];F4 Mot[4];F4 Jour,Voute;};
+ float LowW,LowH,FullW,FullH,DepthA,DepthB,PrevValid,Debug;V LightDir;float SurfaceSoftness;Matiere R;V Tint;float TintSuivi;float BurnJet,AmbGain,Young=.05f,Image=0;F4 Roule,Caisse,Terre,TeinteTerre;float AvecTerre,NSouf,TerreDemiVie,TerreOpacite;F4 Obs[NB_OBSTACLES*4],Souf[NB_SOUFFLES],SoufV[NB_SOUFFLES];F4 Gx,Gcadre,Gteinte[NB_NATURES],Gr[NB_GRAINS*2];F4 Mot[4];F4 Jour,Voute,Boule;};
 static_assert(sizeof(Matiere)==36*4);
 struct Scene{ // ce que le jeu fournit pour une image
  bool valide=false;float dt=0;Obstacle moi;float sol=0;std::array<V,4> roue{};std::array<float,4> glisse{},terre{},jets{};std::array<int,4> nature{};float sable=0;std::vector<Obstacle> autres;std::vector<Souffle> souffles;
@@ -39,6 +39,7 @@ struct Moteur{
  UINT fw=0,fh=0,lw=0,lh=0;DXGI_FORMAT copieFmt{};bool ok=false,bruit=false,mPing=false,tPing=false,reset=true;std::string erreur;
  Matiere reg;Options opt;Const c{};double temps=0,dernier=-1e9;V vo{},to{};V avantPrec{0,1,0};std::array<float,4> chaleur{},lisse{},terre{};float sable=0;double derniere_terre=-1e9;uint32_t image=0;float phase=0,fuite=0,noirceur=0;double derniere_fuite=-1e9;V motPrec{};std::array<V,4> rouePrec{};bool precOk=false;
  Grains grains;Melange melange;float albedo=.13f;struct Pt{V p;double t;};std::vector<Pt> piste;UINT iter=7;ID3D12Resource*scene=nullptr,*prof=nullptr,*sortie=nullptr;
+ Calque calque; // les explosions de cette image, dessinees juste avant : la fumee passe devant, derriere ou au travers selon la distance
  void(*sonde)(ID3D12GraphicsCommandList*,int)=nullptr; // banc d'essai : appele apres chaque passe
  bool echec(const char*w,HRESULT h){char b[160];snprintf(b,160,"%s (0x%08X)",w,(unsigned)h);erreur=b;ok=false;return false;}
  bool tex(int i,DXGI_FORMAT f,UINT w,UINT h,UINT d){D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};D3D12_RESOURCE_DESC r{};
@@ -46,7 +47,7 @@ struct Moteur{
   if(t[i])tombe.push_back({32,t[i]});t[i].Reset();HRESULT hr=dev->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&r,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,nullptr,IID_PPV_ARGS(&t[i]));
   if(FAILED(hr))return echec("texture",hr);st[i]=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;fmt[i]=f;return true;}
  bool init(ID3D12Device*d){dev=d;
-  D3D12_DESCRIPTOR_RANGE ra[2]{{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,21,0,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,2,0,0,0}};D3D12_ROOT_PARAMETER rp[3]{};
+  D3D12_DESCRIPTOR_RANGE ra[2]{{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,23,0,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,2,0,0,0}};D3D12_ROOT_PARAMETER rp[3]{};
   rp[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;for(int i=0;i<2;i++){rp[1+i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;rp[1+i].DescriptorTable={1,&ra[i]};}
   D3D12_STATIC_SAMPLER_DESC sa[2]{};for(int i=0;i<2;i++){sa[i].Filter=D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;sa[i].AddressU=sa[i].AddressV=sa[i].AddressW=i?D3D12_TEXTURE_ADDRESS_MODE_WRAP:D3D12_TEXTURE_ADDRESS_MODE_CLAMP;sa[i].MaxLOD=D3D12_FLOAT32_MAX;sa[i].ShaderRegister=i;}
   D3D12_ROOT_SIGNATURE_DESC rd{3,rp,2,sa,D3D12_ROOT_SIGNATURE_FLAG_NONE};ComPtr<ID3DBlob> bl,er;
@@ -79,7 +80,7 @@ struct Moteur{
  void lectures(ID3D12GraphicsCommandList*l,int mat,int trail){UINT b=pos;
   int o[]={VEL,ADV,CURL,FORCED,DIV,PRES,mat,PRED,trail,OCC,OCCF,LIGHT,NOISE};for(int i:o)srv(t[i].Get(),fmt[i],true);
   srv(scene,scene?lisible(scene->GetDesc().Format):DXGI_FORMAT_R16G16B16A16_FLOAT,false);srv(prof,prof?lisible(prof->GetDesc().Format):DXGI_FORMAT_R32_FLOAT,false);
-  srv(t[LOW].Get(),fmt[LOW],false);srv(t[LOWZ].Get(),fmt[LOWZ],false);srv(t[AMB].Get(),fmt[AMB],true);srv(t[trail==TA?DA:DB].Get(),fmt[DA],true);srv(t[mat==MA?SA:SB].Get(),fmt[SA],true);srv(t[SP].Get(),fmt[SP],true);l->SetComputeRootDescriptorTable(1,gpu(b));}
+  srv(t[LOW].Get(),fmt[LOW],false);srv(t[LOWZ].Get(),fmt[LOWZ],false);srv(t[AMB].Get(),fmt[AMB],true);srv(t[trail==TA?DA:DB].Get(),fmt[DA],true);srv(t[mat==MA?SA:SB].Get(),fmt[SA],true);srv(t[SP].Get(),fmt[SP],true);srv(calque.coul,DXGI_FORMAT_R16G16B16A16_FLOAT,false);srv(calque.loin,DXGI_FORMAT_R16G16B16A16_FLOAT,false);l->SetComputeRootDescriptorTable(1,gpu(b));}
  void passe(ID3D12GraphicsCommandList*l,Pass p,std::initializer_list<int> out,UINT x,UINT y,UINT z,ID3D12Resource*ext=nullptr){
   D3D12_RESOURCE_BARRIER ba[NB+1];UINT n=0;auto tr=[&](int i,D3D12_RESOURCE_STATES s){if(!t[i])return;if(st[i]==s){if(s==D3D12_RESOURCE_STATE_UNORDERED_ACCESS){ba[n]={};ba[n].Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;ba[n++].UAV.pResource=t[i].Get();}return;}
    ba[n]={};ba[n].Transition={t[i].Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,st[i],s};st[i]=s;n++;};
@@ -147,7 +148,7 @@ struct Moteur{
    float m=(len(tr)+q.r)/z*std::max(fx,fy)+4.f/H_;x0=std::min(x0,u-m);x1=std::max(x1,u+m);y0=std::min(y0,v-m);y1=std::max(y1,v+m);
    float fin=std::clamp((q.vie-q.age)/.12f,0.f,1.f);c.Gr[n*2]=F4(q.p,q.n==N_HERBE?.009f:q.r);c.Gr[n*2+1]=F4(tr,float(q.n*4+q.ton)+.95f*fin);n++;}
   {float a=0;for(int k=0;k<4;k++)a+=DETAIL[s.nature[k]].albedo*.25f;albedo+=(a-albedo)*(1-std::exp(-dt/.5f));}c.Gx=F4(float(n),opt.ombre,albedo,0);c.Gcadre=F4(x0,y0,x1,y1);(void)W;}
- void debut(ID3D12GraphicsCommandList*l){ring=(ring+1)%RING;pos=0;memcpy(map+size_t(ring)*CBT,&c,sizeof c);ID3D12DescriptorHeap*h[]={heap.Get()};l->SetDescriptorHeaps(1,h);l->SetComputeRootSignature(rs.Get());l->SetComputeRootConstantBufferView(0,cb->GetGPUVirtualAddress()+UINT64(ring)*CBT);}
+ void debut(ID3D12GraphicsCommandList*l){c.Boule=F4(calque.coul?1.f:0.f,calque.w,calque.h,0);ring=(ring+1)%RING;pos=0;memcpy(map+size_t(ring)*CBT,&c,sizeof c);ID3D12DescriptorHeap*h[]={heap.Get()};l->SetDescriptorHeaps(1,h);l->SetComputeRootSignature(rs.Get());l->SetComputeRootConstantBufferView(0,cb->GetGPUVirtualAddress()+UINT64(ring)*CBT);}
  void simule(ID3D12GraphicsCommandList*l,bool avance){
   const UINT x=16,y=16,z=8;if(!bruit){lectures(l,M(false),T(false));passe(l,Noise,{NOISE},8,8,8);bruit=true;}
   if(!avance)return;int m0=M(false),m1=M(true),t0=T(false),t1=T(true);
@@ -159,8 +160,9 @@ struct Moteur{
   lectures(l,m1,t0);passe(l,TrailStep,{t1,t1==TA?DA:DB},40,40,5);lectures(l,m1,t1);passe(l,OccTrail,{OCC},10,10,1);passe(l,OccFine,{OCCF},4,4,2);passe(l,Light,{LIGHT},8,8,4);
   mPing=!mPing;tPing=!tPing;reset=false;}
  void eclaire(ID3D12GraphicsCommandList*l){lectures(l,M(false),T(false));if(image%4==1||c.Reset>.5f)passe(l,Ambient,{AMB},1,1,1);passe(l,MarchCS,{LOW,LOWZ},(lw+7)/8,(lh+7)/8,1);}
+ // "mesure" : l'image sans les explosions, pour que leur eclair ne fausse pas la lumiere de la fumee.
  // Avant le DLSS : rend une copie de l'image avec la fumee. L'image du jeu n'est pas touchee.
- ID3D12Resource* avant(ID3D12GraphicsCommandList*l,ID3D12Resource*coul,ID3D12Resource*pr,bool avance){scene=coul;prof=pr;debut(l);simule(l,avance);eclaire(l);passe(l,Compose,{COPIE},(fw+7)/8,(fh+7)/8,1);
+ ID3D12Resource* avant(ID3D12GraphicsCommandList*l,ID3D12Resource*coul,ID3D12Resource*pr,bool avance,ID3D12Resource*mesure=nullptr){scene=mesure?mesure:coul;prof=pr;debut(l);simule(l,avance);eclaire(l);if(scene!=coul){scene=coul;lectures(l,M(false),T(false));}passe(l,Compose,{COPIE},(fw+7)/8,(fh+7)/8,1);
   D3D12_RESOURCE_BARRIER b{};b.Transition={t[COPIE].Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,st[COPIE],D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE};st[COPIE]=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;l->ResourceBarrier(1,&b);return t[COPIE].Get();}
  // Apres le DLSS : ajoute la fumee sur l'image de sortie.
  void apres(ID3D12GraphicsCommandList*l,ID3D12Resource*coul,ID3D12Resource*pr,ID3D12Resource*out,bool avance){scene=coul;prof=pr;debut(l);simule(l,avance);eclaire(l);auto d=out->GetDesc();passe(l,ComposeOut,{},UINT(d.Width+7)/8,(d.Height+7)/8,1,out);}

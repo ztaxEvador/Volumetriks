@@ -40,16 +40,16 @@ inline void debris_choc(Formes&F,const Tir&t,float R){float a=t.age-t.quand[0];i
  // la poussiere : une source continue le long du contact (boom.hlsl, Froisse), decrite par la deuxieme bombe, qui ne sert pas ici
  Bombe&K=F.n[1];K.rayon=S.x;K.duree_feu=S.y;K.chaleur=la;K.montee=f;K.poussiere=terre;K.anneau=fort;K.lueur=W.x;K.coup=W.y;
  const float fin=std::clamp((t.duree-a)/1.5f,0.f,1.f);if(fin<=0)return;auto lancer=[&](int j,float v0,float leve,V&p,V&d){float h1=hasard(id,j,81),h2=hasard(id,j,82),h3=hasard(id,j,83),h4=hasard(id,j,84),c=2*h1-1;
-   p=o+T*(la*c)+V{0,0,haut*(.5f+1.f*h4)};d=T*((c*.55f+(h2-.5f)*1.5f)*v0)+S*(v0*(.15f+.75f*h3))+W*(.35f+.5f*h2)+V{0,0,leve*(.25f+h4)};};
+   p=o+T*(la*1.25f*c)+V{0,0,haut*(.8f+1.4f*h4)};d=T*((c*.75f+(h2-.5f)*1.3f)*v0)+S*(v0*(.10f+.80f*h3))+W*(.35f+.5f*h2)+V{0,0,leve*(.45f+h4)};};
  // verre : petits eclats clairs qui scintillent en tournant, puis restent par terre ; un sur six vient d'un clignotant
- int verre=int(10+38*fort);for(int j=0;j<verre&&F.ne<NB_ETINCELLES;j++){V p,d;lancer(j,1.4f+.26f*f,.9f+.11f*f,p,d);float h=hasard(id,j,85),x=hasard(id,j*131+int(a*22),86);V q=rebondir(p,d,a,sol+.012f,.30f,.55f),r=rebondir(p,d,std::max(0.f,a-.016f),sol+.012f,.30f,.55f);bool vole=len(q-r)>.004f;
-  float e=vole?.25f+.75f*x*x*x*x:.16f+.5f*std::pow(hasard(id,j,87),6.f);F.e[F.ne++]={q,.0045f+.0065f*h*h,r-q,-(e*fin*.9f+.02f)-(j%6==5?1.f:0.f)};}
+ int verre=int(18+30*fort);for(int j=0;j<verre&&F.ne<NB_ETINCELLES;j++){V p,d;lancer(j,1.8f+.28f*f,1.9f+.17f*f,p,d);float h=hasard(id,j,85),x=hasard(id,j*131+int(a*22),86);V q=rebondir(p,d,a,sol+.012f,.30f,.55f),r=rebondir(p,d,std::max(0.f,a-.016f),sol+.012f,.30f,.55f);bool vole=len(q-r)>.004f;
+  float e=vole?.25f+.75f*x*x*x*x:.16f+.5f*std::pow(hasard(id,j,87),6.f);F.e[F.ne++]={q,(.009f+.013f*h*h),r-q,-(e*fin*.9f+.02f)-(j%6==5?1.f:0.f)};}
  // morceaux de pare-chocs et de garniture, gris
- int bouts=int(2+13*fort);for(int j=0;j<bouts&&F.ne<NB_ETINCELLES;j++){V p,d;lancer(j+60,1.1f+.20f*f,.8f+.12f*f,p,d);float h=hasard(id,j,88);V q=rebondir(p,d,a,sol+.02f,.34f,.5f),r=rebondir(p,d,std::max(0.f,a-.016f),sol+.02f,.34f,.5f),k=r-q;if(len(k)<.03f)k=V{std::cos(h*40),std::sin(h*40),0}*(.02f+.05f*h);
-  F.e[F.ne++]={q,(.010f+.018f*h*h)*fin,k,-3-hasard(id,j,89)};}
+ int bouts=int(5+13*fort);for(int j=0;j<bouts&&F.ne<NB_ETINCELLES;j++){V p,d;lancer(j+60,1.5f+.22f*f,1.7f+.17f*f,p,d);float h=hasard(id,j,88);V q=rebondir(p,d,a,sol+.02f,.34f,.5f),r=rebondir(p,d,std::max(0.f,a-.016f),sol+.02f,.34f,.5f),k=r-q;if(len(k)<.03f)k=V{std::cos(h*40),std::sin(h*40),0}*(.05f+.09f*h);
+  F.e[F.ne++]={q,(.018f+.034f*h*h)*fin,k,-3-hasard(id,j,89)};}
  // metal contre metal : des traits fins et rapides, au ras du sol, qui s'eteignent en une demi-seconde
- int feu=f>6.5f?int(5+22*fort):0;for(int j=0;j<feu&&F.ne<NB_ETINCELLES;j++){float h=hasard(id,j,90),vie=.18f+.42f*h,ne=.05f*hasard(id,j,91),b=a-ne;if(b<0||b>vie)continue;V p,d;lancer(j+90,3.4f+.42f*f,.8f+.10f*f,p,d);V q=rebondir(p,d,b,sol+.01f,.45f,.6f),r=rebondir(p,d,std::max(0.f,b-.022f),sol+.01f,.45f,.6f);
-  F.e[F.ne++]={q,.0045f+.003f*h,r-q,std::exp(-b*3.5f)*(1-b/vie)};}
+ int feu=f>5.5f?int(8+22*fort):0;for(int j=0;j<feu&&F.ne<NB_ETINCELLES;j++){float h=hasard(id,j,90),vie=.28f+.50f*h,ne=.05f*hasard(id,j,91),b=a-ne;if(b<0||b>vie)continue;V p,d;lancer(j+90,3.6f+.42f*f,1.8f+.15f*f,p,d);V q=rebondir(p,d,b,sol+.01f,.45f,.6f),r=rebondir(p,d,std::max(0.f,b-.028f),sol+.01f,.45f,.6f);
+  F.e[F.ne++]={q,.008f+.006f*h,r-q,std::exp(-b*3.5f)*(1-b/vie)};}
 }
 inline void former(Formes&F,int i,const Tir&t,const Reglages&g){
  const Style&S=STYLE[std::min<int>(t.style[i],NB_STYLES-1)];Bombe&N=F.n[i];uint32_t id=uint32_t(t.id*16+i);

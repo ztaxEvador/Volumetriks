@@ -89,11 +89,12 @@ inline bool dessiner(ID3D12GraphicsCommandList*l,Carte k,bool avant,ID3D12Resour
  bool vapeur_=false;if(vole){vapeur::Scene s;vapeur_=choisir_vol(cam,s)&&brume.prepare(s,cam,W,H,CF);}
  if(!boules&&!traine&&!vapeur_)return false;
  dis("fmt","premiere image volumetrique");
- // le plus proche de la camera se dessine en dernier
- bool devant=true;if(boules&&traine){float d=len(gomme.centre()-cam.pos);for(auto&t:tirs)if(len(t.pos-cam.pos)<d)devant=false;}
- if(ap){auto*o=(ID3D12Resource*)k.res("Output");if(!o||!(o->GetDesc().Flags&D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))return false;for(int i=0;i<2;i++){if((i==1)==devant){if(traine)gomme.apres(l,co,de,o,dt>0);}else if(boules)moteur.apres(l,co,de,o,tirs,cam,g,monde);}if(vapeur_)brume.apres(l,co,de,o);noter_recalage();return true;}
+ // les explosions d'abord ; la fumee des pneus lit ensuite leur distance et se place devant, derriere ou au travers, a chaque pixel
+ if(ap){auto*o=(ID3D12Resource*)k.res("Output");if(!o||!(o->GetDesc().Flags&D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))return false;if(boules)moteur.apres(l,co,de,o,tirs,cam,g,monde);
+  if(traine){gomme.calque=boules?moteur.calque(l):Calque{};gomme.apres(l,co,de,o,dt>0);}if(vapeur_)brume.apres(l,co,de,o);noter_recalage();return true;}
  // chaque volume se pose sur l'image rendue par le precedent
- ID3D12Resource*im=co;for(int i=0;i<2;i++){if((i==1)==devant){if(traine)im=gomme.avant(l,im,de,dt>0);}else if(boules)if(auto*r=moteur.avant(l,im,de,tirs,cam,g,monde))im=r;}
+ ID3D12Resource*im=co;if(boules)if(auto*r=moteur.avant(l,im,de,tirs,cam,g,monde))im=r;
+ if(traine){gomme.calque=boules?moteur.calque(l):Calque{};im=gomme.avant(l,im,de,dt>0,co);}
  if(vapeur_)im=brume.avant(l,im,de);noter_recalage(); // l'avion du joueur est presque toujours devant
  if(im==co)return false;remplace=im;return true;}
 inline bool garde(ID3D12GraphicsCommandList*l,void*p,bool av,ID3D12Resource**r,bool*ap){__try{return dessiner(l,Carte{p},av,*r,*ap);}__except(EXCEPTION_EXECUTE_HANDLER){casse=true;return false;}}

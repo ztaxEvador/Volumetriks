@@ -34,7 +34,7 @@ cbuffer C:register(b0){
  float4 TeinteTerre; // couleur de repli, part de la couleur du sol mesuree
  float AvecTerre,NSouf,TerreDemiVie,TerreOpacite;
  float4 Obs[48]; float4 Souf[4]; float4 SoufV[4];
- float4 Gx,Gcadre,Gteinte[9],Gr[256]; float4 Mot[4]; float4 Jour,Voute; /* fumee du moteur : 0 source, debit ; 1 source precedente, demi-largeur ; 2 couleur, opacite ; 3 hauteur du capot, sens (1 : moteur a l'avant), active, demi-vie */ // projections : nombre, ombre au sol ; cadre dans l'image ; couleurs ; position-rayon, trait-nature // Caisse : demi-largeur, demi-longueur, protection. Roule : sens et vitesse visibles des pneus arriere, force
+ float4 Gx,Gcadre,Gteinte[9],Gr[256]; float4 Mot[4]; float4 Jour,Voute; float4 Boule; /* calque des explosions : present, partie utilisee */ /* fumee du moteur : 0 source, debit ; 1 source precedente, demi-largeur ; 2 couleur, opacite ; 3 hauteur du capot, sens (1 : moteur a l'avant), active, demi-vie */ // projections : nombre, ombre au sol ; cadre dans l'image ; couleurs ; position-rayon, trait-nature // Caisse : demi-largeur, demi-longueur, protection. Roule : sens et vitesse visibles des pneus arriere, force
 };
 Texture3D<float4> SVel:register(t0); Texture3D<float4> SAdv:register(t1); Texture3D<float4> SCurl:register(t2);
 Texture3D<float4> SForced:register(t3); Texture3D<float> SDiv:register(t4); Texture3D<float> SPres:register(t5);
@@ -44,6 +44,7 @@ Texture3D<float4> SNoise:register(t12); Texture2D<float4> SScene:register(t13); 
 Texture2D<float4> SLow:register(t15); Texture2D<float> SLowZ:register(t16); Texture3D<float4> SAmb:register(t17);
 RWTexture3D<float4> U4:register(u0); RWTexture3D<float> U1:register(u0); RWTexture2D<float4> U2:register(u0);
 RWTexture2D<float> UZ:register(u1); RWTexture3D<float2> UD:register(u1); RWTexture3D<float> US:register(u1);
+Texture2D<float4> SBoule:register(t21);Texture2D<float4> SLoin:register(t22); // explosions, feux et tirs de cette image : couleur, distance et etalement
 Texture3D<float2> STerre:register(t18); // terre et fumee de moteur de la trainee
 Texture3D<float> SSuie:register(t19); Texture3D<float> SSuieP:register(t20); // fumee de moteur : maille fine, et son etat predit
 #define MOTEUR (Mot[3].z>.5)
@@ -327,6 +328,11 @@ float3 RayDir(float2 uv){return P[8].xyz+P[6].xyz*((uv.x-.5)/P[6].w)+P[7].xyz*((
  int3 k=int3(1,0,0);float4 os=U4[k];if(ns>6){float3 q=exp(so/ns);sl=dot(q,float3(.2126,.7152,.0722));q/=max(dot(q,float3(.2126,.7152,.0722)),1e-5);q=clamp(q,.35,1.9);U4[k]=float4(os.w<.5?q:lerp(os.rgb,q,AmbK*.35),1);
   k.x=2;float4 ol=U4[k];U4[k]=float4(os.w<.5?sl:lerp(ol.r,sl,AmbK*.35),0,0,1);} // sa luminosite, dans l'unite de l'image
 }
+// Le calque des explosions a cet endroit. "ou" : debut, et inverse de l'epaisseur ; Part = ce qui en est deja traverse a la distance t.
+float4 Boum(float2 uv,out float2 ou){ou=float2(1e6,1);if(Boule.x<.5)return 0;float2 g=uv*Boule.yz-.5,b=floor(g),f=g-b;float4 v=0;float3 z=0;
+ for(int i=0;i<4;i++){int2 o=int2(i&1,i>>1);float2 k=lerp(1-f,f,float2(o));float w=k.x*k.y;int3 q=int3(clamp(int2(b)+o,0,int2(Boule.yz)-1),0);float4 c=SBoule.Load(q);v+=c*w;if(dot(c,1)>0){w*=c.a+1e-4;z+=float3(SLoin.Load(q).xy,1)*w;}}
+ if(z.z<=0)return 0;z.xy/=z.z;float e=max(1.73*z.y,.15);ou=float2(z.x-e,.5/e);return v;}
+float Part(float2 ou,float t){return saturate((t-ou.x)*ou.y);}
 float4 March(float2 uv,float surfZ,float jit){
  float3 cam=P[5].xyz,rd=RayDir(uv);float il=1/length(rd);float3 ray=rd*il;
  float3 sr=float3(abs(ray.x)<1e-5?1e-5:ray.x,abs(ray.y)<1e-5?1e-5:ray.y,abs(ray.z)<1e-5?1e-5:ray.z);
@@ -335,6 +341,7 @@ float4 March(float2 uv,float surfZ,float jit){
  if(ex<=en)return 0;
  a=(VolO-cam)/sr;b=(VolO+EXT-cam)/sr;mn=min(a,b);mx=max(a,b);
  float fe=max(en,max(mn.x,max(mn.y,mn.z))),fx=min(ex,min(mx.x,min(mx.y,mx.z)));
+ float2 ou;float4 bo=Boum(uv,ou);float vu=0,reste=0; // reste : ce que la fumee laisse voir de l'explosion, selon ce qui est devant
  float fs=16/max(24,FineRaySteps),tr=1,travel=en;float3 col=0;float3 amb=SAmb.Load(int4(0,0,0,0)).rgb*AmbGain*SmokeBrightness*.72;
  // sur un sol clair (beton, sable, neige) la moyenne de l'image monte sans qu'il fasse plus jour : on s'en tient a ce que ce sol renvoie
  {float4 ls=SAmb.Load(int4(2,0,0,0));float la=dot(amb,float3(.2126,.7152,.0722)),li=ls.r/max(Gx.z,.05)*1.05*SmokeBrightness;if(ls.w>.5&&la>li)amb*=lerp(1,li/la,smoothstep(.15,.25,Gx.z));}
@@ -356,8 +363,9 @@ float4 March(float2 uv,float surfZ,float jit){
   float noir=su*saturate(1.25-Mot[2].y*1.4); // plus elle est noire, moins la lumiere y rebondit
   float3 il3=Eclaire(p,dl,max(te,noir))*amb*lerp(lerp(SmokeTint*lerp(float3(.95,.985,1.04),float3(1.01,1,.985),saturate(d*3)),Mot[2].rgb,su),poudre,max(te,SABLE*step(.02,te))); // fine, la fumee de gomme est bleutee ; epaisse, blanche
  
-  float al=1-exp(-d*SmokeOpacity*ds*4.2);col+=tr*al*il3;tr*=1-al;if(tr<.012){tr=0;break;}}
- return float4(col,1-tr);
+  float al=1-exp(-d*SmokeOpacity*ds*4.2),pa=Part(ou,travel-(1-jit)*ds);reste+=tr*max(pa-vu,0);vu=max(vu,pa);col+=tr*al*il3*(1-bo.a*pa);tr*=1-al;if(tr<.012){tr=0;break;}}
+ // l'explosion est deja dans l'image, et l'assemblage la cachera comme le decor : on rend ce qui est devant la fumee
+ reste+=tr*(1-vu);return float4(col+bo.rgb*max(reste-tr,0),1-tr);
 }
 [numthreads(8,8,1)]void MarchCS(uint3 id:SV_DispatchThreadID){if(any(float2(id.xy)>=LowSize))return;
  float2 uv=(float2(id.xy)+.5)/LowSize;float z=SceneZ(uv);UZ[id.xy]=z;
@@ -369,14 +377,14 @@ float4 Upsample(float2 uv){ // 9 points, doux, sans deborder sur les objets proc
  return v/max(t,1e-6);
 }
 // Ce que les pneus projettent : petits traits opaques, eclaires comme le sol qui les entoure.
-float3 Projections(float2 uv,float3 s,float voile){if(Gx.x<.5||any(uv<Gcadre.xy)||any(uv>Gcadre.zw))return s;
+float3 Projections(float2 uv,float3 s,float voile,float ab,float2 ou){if(Gx.x<.5||any(uv<Gcadre.xy)||any(uv>Gcadre.zw))return s;
  float3 rd=RayDir(uv);float il=1/length(rd);float3 ray=rd*il;float surf=SceneZ(uv)/il;float px=1/(P[7].w*FullSize.y);
  float4 ls=SAmb.Load(int4(2,0,0,0));float lum=ls.w>.5?ls.r/Gx.z:dot(SAmb.Load(int4(0,0,0,0)).rgb,float3(.2126,.7152,.0722))*AmbGain*.5;
  [loop]for(int j=0;j<(int)Gx.x;j++){float3 q=Gr[j*2].xyz-P[5].xyz,pv=Gr[j*2+1].xyz;float tq=dot(q,ray);if(tq<=0||tq>surf+.03)continue;
   float3 e=q-ray*tq;float r=Gr[j*2].w,rp=max(r,tq*px*.62),lim=length(pv)+rp;if(dot(e,e)>lim*lim)continue;
   float3 pe=pv-ray*dot(pv,ray);float k=saturate(-dot(e,pe)/max(dot(pe,pe),1e-7)),d=length(e+pe*k);float code=Gr[j*2+1].w;int nt=int(code);int n=nt>>2;float ton=.65+.23*(nt&3);
   float3 c0=e+pe*k;float hx=dot(c0,P[6].xyz),hz=dot(c0,P[7].xyz);if(r>tq*px*1.4&&n!=3&&n!=7){float an=atan2(hz,hx);rp*=.74+.17*sin(an*3+j*2.3)+.10*sin(an*5+j*4.1)+.06*sin(an*8+j);} // une motte est anguleuse, pas ronde
-  float al=(1-smoothstep(rp*.55,rp,d))*sqrt(saturate(r/rp*1.1))*saturate(frac(code)*1.06)*Gteinte[n].w*voile;if(al<=0)continue;
+  float al=(1-smoothstep(rp*.55,rp,d))*sqrt(saturate(r/rp*1.1))*saturate(frac(code)*1.06)*Gteinte[n].w*voile*(1-ab*Part(ou,tq));if(al<=0)continue;
   float3 c=Gteinte[n].rgb*ton*lum*(.55+.75*saturate(.5+.55*hz/rp));s=lerp(s,c,al);}
  return s;}
 // La fumee fait de l'ombre sur la route.
@@ -384,7 +392,8 @@ float OmbrePortee(float2 uv){float z=SceneZ(uv);if(z>60||Gx.y<=0)return 1;float3
  return 1-Gx.y*wt*(1-SLight.SampleLevel(L,(w-VolO)/EXT,0));}
 float3 Mix(float3 s,float4 v,float2 uv){
  if(Debug>.5){if(uv.x<.08&&uv.y<.08)return SAmb.Load(int4(0,0,0,0)).rgb*AmbGain;}
- s*=OmbrePortee(uv);return Projections(uv,s*(1-v.a)+v.rgb,1-.5*v.a);}
+ float2 ou;float ab=Boum(uv,ou).a;s*=lerp(OmbrePortee(uv),1,saturate(ab)); // l'ombre est au sol, pas sur la fumee de l'explosion
+ return Projections(uv,s*(1-v.a)+v.rgb,1-.5*v.a,ab,ou);}
 [numthreads(8,8,1)]void Compose(uint3 id:SV_DispatchThreadID){if(any(float2(id.xy)>=FullSize))return;   // avant le DLSS : copie
  float2 uv=(float2(id.xy)+.5)/FullSize;float4 s=SScene.Load(int3(id.xy,0));U2[id.xy]=float4(Mix(s.rgb,Upsample(uv),uv),s.a);}
 [numthreads(8,8,1)]void ComposeOut(uint3 id:SV_DispatchThreadID){uint w,h;U2.GetDimensions(w,h);if(id.x>=w||id.y>=h)return; // apres : sur place

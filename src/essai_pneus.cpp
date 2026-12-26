@@ -70,15 +70,15 @@ int main(int ac,char**av){
     static bool prem=true;if(!prem){ba(col.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);ba(dep.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);}prem=false;l->CopyTextureRegion(&a1,0,0,0,&b1,nullptr);
     a1.pResource=dep.Get();b1.PlacedFootprint={UINT64(pc)*H,{DXGI_FORMAT_R32_TYPELESS,(UINT)W,(UINT)H,1,pd}};l->CopyTextureRegion(&a1,0,0,0,&b1,nullptr);ba(col.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);ba(dep.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);}}
   ID3D12Resource*re=nullptr;
-  std::vector<Tir> tirs(2);if(chaine){tirs[0].id=1+n/200;tirs[0].age=(n%200)*dt;tirs[0].pos=base+V{2,-7,0};tirs[0].n=1;tirs[0].impact[0]=tirs[0].pos;tirs[0].dir={};tirs[0].echelle=.25f;tirs[0].duree=14;
-   tirs[1].id=900;tirs[1].type=BRASIER;tirs[1].age=n*dt;tirs[1].pos=base+V{5,2,0};tirs[1].n=1;tirs[1].impact[0]=tirs[1].pos+V{0,0,.6f};tirs[1].dir={};tirs[1].echelle=.5f;tirs[1].duree=1e9f;
+  std::vector<Tir> tirs(2);if(chaine){tirs[0].id=1+n/200;tirs[0].age=(n%200)*dt;tirs[0].pos=base+V{2,-7,0};if(float ou=float(atof(getenv("CHAINE")));ou!=1&&ou>0){tirs[0].id=1;tirs[0].age=n*dt-1;V d=vise-cam.pos;tirs[0].pos=cam.pos+d*ou;tirs[0].pos.z=base.z;} /* CHAINE=.45 : l'explosion entre la camera et la fumee ; 2 : derriere elle */tirs[0].n=1;tirs[0].impact[0]=tirs[0].pos;tirs[0].dir={};tirs[0].echelle=.25f;tirs[0].duree=14;
+   if(atof(getenv("CHAINE"))!=1)tirs.resize(1);else{tirs[1].id=900;tirs[1].type=BRASIER;tirs[1].age=n*dt;tirs[1].pos=base+V{5,2,0};tirs[1].n=1;tirs[1].impact[0]=tirs[1].pos+V{0,0,.6f};tirs[1].dir={};tirs[1].echelle=.5f;tirs[1].duree=1e9f;}
    s.souffles=souffles_de(tirs,gb);}
   bool vis=mo.prepare(s,cam,W,H,apresDlss?DXGI_FORMAT_UNKNOWN:CF);
   if(profil&&vis){PP.clear();l->EndQuery(PQ,D3D12_QUERY_TYPE_TIMESTAMP,0);}
   if(chaine&&vis){
    Monde mon;mon.obstacles=s.autres;Obstacle mo_=s.moi;mon.obstacles.push_back(mo_);mon.souffles=souffles_de(tirs,gb);boules.prepare(tirs,W,H,gb,apresDlss?DXGI_FORMAT_UNKNOWN:CF);
-   l->EndQuery(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);bool dabord=n/90%2;ID3D12Resource*im=col.Get();for(int i=0;i<2;i++){bool pn=(i==0)==dabord;if(apresDlss){if(pn)mo.apres(l.Get(),im,dep.Get(),out.Get(),true);else boules.apres(l.Get(),im,dep.Get(),out.Get(),tirs,cam,gb,mon);}
-     else if(pn)im=mo.avant(l.Get(),im,dep.Get(),true);else if(auto*q_=boules.avant(l.Get(),im,dep.Get(),tirs,cam,gb,mon))im=q_;}re=apresDlss?nullptr:im;
+   l->EndQuery(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);ID3D12Resource*im=col.Get();for(int i=0;i<2;i++){bool pn=i==1;if(pn)mo.calque=boules.calque(l.Get());if(apresDlss){if(pn)mo.apres(l.Get(),im,dep.Get(),out.Get(),true);else boules.apres(l.Get(),im,dep.Get(),out.Get(),tirs,cam,gb,mon);}
+     else if(pn)im=mo.avant(l.Get(),im,dep.Get(),true,col.Get());else if(auto*q_=boules.avant(l.Get(),im,dep.Get(),tirs,cam,gb,mon))im=q_;}re=apresDlss?nullptr:im;
    l->EndQuery(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);l->ResolveQueryData(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,qr.Get(),0);}
   else if(vis){l->EndQuery(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);if(apresDlss)mo.apres(l.Get(),col.Get(),dep.Get(),out.Get(),true);else re=mo.avant(l.Get(),col.Get(),dep.Get(),true);l->EndQuery(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);l->ResolveQueryData(qh.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,qr.Get(),0);}
   if(img&&re){D3D12_RESOURCE_BARRIER b{};b.Transition={re,0xffffffff,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_SOURCE};l->ResourceBarrier(1,&b);D3D12_TEXTURE_COPY_LOCATION a1{rb.Get(),D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT},b1{re,D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};a1.PlacedFootprint={0,{CF,(UINT)W,(UINT)H,1,pc}};l->CopyTextureRegion(&a1,0,0,0,&b1,nullptr);std::swap(b.Transition.StateBefore,b.Transition.StateAfter);l->ResourceBarrier(1,&b);}

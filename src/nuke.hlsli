@@ -94,7 +94,7 @@ float4 MarchNuke(float2 uv,float surfZ,float jit){
    float3 em=Incandescence(t)*lum*30*FireBrightness;lit=lit*lerp(1,.3,saturate(t))+em*w.x;}                 // le feu brille au fond des plis
   if(chaud>.03&&w.y>.01){float haut_=smoothstep(hc-cr*1.5,hc-cr*.25,q.z),nn=saturate(1.15-n);float t=chaud*haut_*(.12+1.7*nn*nn);lit=lit*lerp(1,.4,saturate(t))+Incandescence(t)*lum*24*FireBrightness*w.y;} // le haut du pied est pris dans le feu
   lit+=albedo*float3(1,.5,.18)*chaud*lum*5*Rf*Rf/(dot(vers,vers)+Rf*Rf*2)*(.5+creux);
-  col+=tr*al*lit;tr*=1-al;if(tr<.025){tr=0;break;}}
+  Loin(travel-ds*.5,tr*al);col+=tr*al*lit;tr*=1-al;if(tr<.025){tr=0;break;}}
  // condensation de Wilson : dome blanc porte par l'onde de choc
  if(T_>.7&&T_<9){float R=Nk1.y;float bb=dot(cam,ray),cc=dot(cam,cam)-R*R,D=bb*bb-cc;
   if(D>0){float sq=sqrt(D),k=0;for(int j=0;j<2;j++){float t=-bb+(j?sq:-sq);if(t<=0||t>surf)continue;float3 n=(cam+ray*t)/R;if(n.z<0)continue;
@@ -107,7 +107,7 @@ float4 MarchNuke(float2 uv,float surfZ,float jit){
    float n=Noise4(float3(q.xy/(R*.14),Seed)).x*.65+Noise4(float3(q.xy/(R*.035),Seed)).y*.35;
    float al=(1-smoothstep(R*.4,R*(.6+.9*n),rq))*.85*saturate((T_-.4)/2);
    float3 noir=SScene.SampleLevel(L,uv,0).rgb*.13+float3(1,.28,.03)*lum*9*exp(-T_/25)*smoothstep(.6,.82,n);
-   col+=tr*al*noir;tr*=1-al;}}
+   Loin(surf,tr*al);col+=tr*al*noir;tr*=1-al;}}
  // halo de la boule de feu
  {float3 vf_=feuC-cam;float t_=max(0,dot(vf_,ray));float d_=length(vf_-ray*t_);if(t_<surf+Rf&&chaud>.05)
    col+=float3(1,.5,.16)*lum*min(chaud,2)*(.9*exp(-d_*d_/(Rf*Rf*3))+.22*exp(-d_*d_/(Rf*Rf*22)))*FireBrightness*Fade;}

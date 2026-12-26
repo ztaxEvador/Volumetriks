@@ -67,9 +67,11 @@ int main(int ac,char**av){
  if(arme){cam.pos=base+V{26.6f,22.2f,2.0f};V f=base+V{28.3f,25,1.45f}-cam.pos;f=f*(1/len(f));cam.avant=f;V r{f.y,-f.x,0};cam.droite=r*(1/len(r));cam.haut={cam.droite.y*f.z-cam.droite.z*f.y,cam.droite.z*f.x-cam.droite.x*f.z,cam.droite.x*f.y-cam.droite.y*f.x};}
  if(arme&&getenv("JEU")){cam.pos=bouche+V{-3.6f,-.55f,.25f};V f{1,.06f,-.05f};f=f*(1/len(f));cam.avant=f;V r{f.y,-f.x,0};cam.droite=r*(1/len(r));cam.haut={cam.droite.y*f.z-cam.droite.z*f.y,cam.droite.z*f.x-cam.droite.x*f.z,cam.droite.x*f.y-cam.droite.y*f.x};} // JEU=1 : camera a l'epaule du tireur, comme en jeu
  if(arme&&getenv("BALAYE")){cam.pos=bouche+V{3.2f,.6f,.5f};V f{-1,-.05f,-.22f};f=f*(1/len(f));cam.avant=f;V r{f.y,-f.x,0};cam.droite=r*(1/len(r));cam.haut={cam.droite.y*f.z-cam.droite.z*f.y,cam.droite.z*f.x-cam.droite.x*f.z,cam.droite.x*f.y-cam.droite.y*f.x};} // BALAYE=1 (avec SOL) : balles eparpillees au sol
+ // VOITURE=1 (accident) : comme en jeu, la voiture du joueur contre un mur, camera de conduite derriere elle ; la carrosserie cache et arrete la poussiere. COTE=1 : vue de trois quarts
+ const bool auto_=petit&&getenv("VOITURE");if(auto_){t0.sens[0]={0,-1,0};t0.force[1]=.80f;cam.pos=base+(getenv("COTE")?V{-6.5f,-5.5f,2.2f}:V{.5f,-8.6f,2.5f});V f=base+(getenv("COTE")?V{0,-.6f,.9f}:V{0,2,.9f})-cam.pos;f=f*(1/len(f));cam.avant=f;V r{f.y,-f.x,0};cam.droite=r*(1/len(r));cam.haut={cam.droite.y*f.z-cam.droite.z*f.y,cam.droite.z*f.x-cam.droite.x*f.z,cam.droite.x*f.y-cam.droite.y*f.x};}
  // decor : sol quadrille et quelques immeubles
  uint8_t*um;up->Map(0,nullptr,(void**)&um);
- struct Boite{V c,d;};Boite bt[]={{base+V{-45,10,9},{7,7,9}},{base+V{38,25,14},{8,8,14}},{base+V{22,-40,5},{9,6,5}},{base+V{-20,55,20},{6,6,20}}};
+ struct Boite{V c,d;};std::vector<Boite> bt={{base+V{-45,10,9},{7,7,9}},{base+V{38,25,14},{8,8,14}},{base+V{22,-40,5},{9,6,5}},{base+V{-20,55,20},{6,6,20}}};if(auto_){bt.push_back({base+V{0,-2.25f,.60f},{.95f,2.2f,.34f}});bt.push_back({base+V{0,-2.6f,1.15f},{.80f,1.1f,.25f}});bt.push_back({base+V{0,.45f,.5f},{5,.25f,.5f}});}
  for(int y=0;y<H;y++){auto*c_=(uint16_t*)(um+size_t(y)*pc);auto*z_=(float*)(um+size_t(pc)*H+size_t(y)*pd);for(int x=0;x<W;x++){float ux=((x+.5f)/W-.5f)/(.5f*cam.px),uy=(.5f-(y+.5f)/H)/(.5f*cam.py);V rd=cam.avant+cam.droite*ux+cam.haut*uy;
    float z=1e9f;V c{.30f,.45f,.75f};c=c*(1-.4f*std::clamp(rd.z*2,0.f,1.f))+V{.3f,.3f,.3f}*(1-std::clamp(rd.z*6,0.f,1.f));
    if(rd.z<0){float t=(base.z-ecart-cam.pos.z)/rd.z;if(t<90000){z=t;V w=cam.pos+rd*t;float pas=nuc?250.f:30.f;bool route=std::fmod(std::abs(w.x-base.x),pas)<pas*.12f||std::fmod(std::abs(w.y-base.y),pas)<pas*.12f;float k=route&&t<pas*60?.09f:.16f;c={k,k*1.02f,k*.9f};}}
@@ -102,6 +104,7 @@ int main(int ac,char**av){
    tirs.clear();for(auto&n:ar.nuages)tirs.push_back(boom::armes::tir_de(n));}
   Monde monde;monde.souffles=souffles_de(tirs,g);if(auto*o_=getenv("OBST")){float dep=float(atof(o_));Obstacle v;v.avant={1,0,0};v.droite={0,-1,0};v.vitesse={14,0,0};v.centre=base+V{(age-dep)*14,0,.75f};v.demiLarg=.95f;v.demiLong=2.3f;v.demiHaut=.7f;monde.obstacles.push_back(v);
    Obstacle h=v;h.genre=PERSONNE;h.demiLarg=.26f;h.demiLong=.24f;h.demiHaut=.9f;h.vitesse={5,0,0};h.centre=base+V{(age-dep)*5-2,-3.5f,.9f};monde.obstacles.push_back(h);}
+  if(auto_){Obstacle v;v.avant={0,1,0};v.droite={1,0,0};v.centre=base+V{0,-2.25f,.72f};v.demiLarg=.95f;v.demiLong=2.2f;v.demiHaut=.7f;monde.obstacles.push_back(v);}
   if(getenv("HELICO")){Obstacle h;h.genre=HELICO;h.demiLarg=1.4f;h.demiLong=5.5f;h.demiHaut=1.5f;h.centre=base+V{0,0,16};monde.obstacles.push_back(h);}
   if(getenv("PLAFOND"))mo.plafond=size_t(atoll(getenv("PLAFOND")));
   if(!mo.prepare(tirs,W,H,g,sortie?DXGI_FORMAT_UNKNOWN:CF))continue;

@@ -38,7 +38,7 @@ Texture2D<float4> SLow:register(t4); Texture2D<float> SLowZ:register(t5); Textur
 Texture3D<float4> SVel:register(t7); Texture3D<float4> SAdv:register(t8); Texture3D<float4> SCurl:register(t9);
 Texture3D<float4> SForced:register(t10); Texture3D<float> SDiv:register(t11); Texture3D<float> SPres:register(t12);
 Texture3D<float4> SMat:register(t13); Texture3D<float4> SPred:register(t14); Texture3D<float> SOcc:register(t15); Texture3D<float> SLight:register(t16);
-RWTexture3D<float4> U4:register(u0); RWTexture3D<float> U1:register(u0); RWTexture2D<float4> U2:register(u0); RWTexture2D<float> UZ:register(u1);
+RWTexture3D<float4> U4:register(u0); RWTexture3D<float> U1:register(u0); RWTexture2D<float4> U2:register(u0); RWTexture2D<float> UZ:register(u1);RWTexture2D<float4> ULoin:register(u1);
 SamplerState L:register(s0); SamplerState W:register(s1);
 float3 WorldCell(float3 c){return VolO+(c+.5)*H;}
 float4 F4(Texture3D<float4> t,int3 c){return t.Load(int4(c,0));}
@@ -73,7 +73,15 @@ float3 RayDir(float2 uv){return CamFwd+CamRight*((uv.x-.5)/Fx)+CamUp*((.5-uv.y)/
 // Vide l'image basse definition et y range la profondeur, une fois pour tous les volumes.
 [numthreads(8,8,1)]void Debut(uint3 id:SV_DispatchThreadID){U2[id.xy]=0;UZ[id.xy]=SceneZ((float2(id.xy)+.5)/LowSize);}
 float Grain(uint2 p){float2 q=float2(p)+5.588238*fmod(Image,64);return frac(52.9829189*frac(dot(q,float2(.06711056,.00583715))));}
-void Poser(uint2 p,float4 n){float4 o=U2[p];U2[p]=float4(n.rgb+o.rgb*(1-n.a),n.a+o.a*(1-n.a));} // du plus loin au plus proche
+// Ou se trouve la matiere le long du rayon : distance moyenne et etalement, ponderes par ce que chaque pas cache. La fumee des
+// pneus s'en sert (pneus.hlsl, Boum) pour passer devant, derriere ou au travers.
+static float Zw=0,Zm=0,Zq=0;void Loin(float t,float w){Zw+=w;Zm+=w*t;Zq+=w*t*t;}
+void Poser(uint2 p,float4 n){float4 o=U2[p],q=ULoin[p];
+ float2 z=Zw>1e-4?float2(Zm/Zw,sqrt(max(Zq/Zw-(Zm/Zw)*(Zm/Zw),0))):float2(length(Center-CamPos),.2),v=q.xy; // une lueur seule est au centre de l'effet
+ // les volumes arrivent du plus loin au plus proche, mais leurs nuages se melangent : l'ordre se juge a chaque pixel
+ float d=o.a>0?saturate(.5+(v.x-z.x)/(2*1.73*(v.y+z.y)+.2)):1;
+ U2[p]=float4(n.rgb*(1-(1-d)*o.a)+o.rgb*(1-d*n.a),n.a+o.a*(1-n.a));
+ float a=max(n.a,1e-4),b=o.a>0?o.a:0,s=a+b,m=(a*z.x+b*v.x)/s;ULoin[p]=float4(min(float2(m,sqrt(max((a*(z.y*z.y+(z.x-m)*(z.x-m))+b*(v.y*v.y+(v.x-m)*(v.x-m)))/s,0))),60000),0,0);}
 float3 Lumiere(float3 amb){return amb*8.5*SmokeBrightness*.72;}
 // chaleur -> couleur : rouge sombre, orange, jaune, presque blanc
 float3 Braise(float t){return float3(1,.115,.008)*smoothstep(.10,.75,t)*.8+float3(.55,.30,.02)*smoothstep(.5,1.25,t)+float3(.5,.55,.22)*smoothstep(1.05,1.9,t)+float3(.5,.7,.9)*smoothstep(1.8,2.8,t);}
@@ -84,7 +92,7 @@ void Traits(float3 ray,float surf,float lum,inout float3 col,float tr){
   float3 pe=pv-ray*dot(pv,ray);float s=saturate(-dot(e0,pe)/max(dot(pe,pe),1e-5));float d=length(e0+pe*s);
   float al=(1-smoothstep(rp*.4,rp,d))*saturate(Et[j].a.w/rp+.15)*(1-s*.7),ch=Et[j].b.w;if(al<=0)continue;
   if(ch<=-3){float g=.10+.30*(-3-ch);al=min(1,al*1.3);col=lerp(col,g*lum*(Sol.rgb*.9+Voute.rgb*.5),al*min(1,tr*1.3));continue;} // morceau de carrosserie
-  if(ch<0){bool am=ch<=-1;float e=am?-1-ch:-ch;al=min(1,al*1.4);col+=tr*al*lum*(am?float3(1.5,.55,.08):float3(1,1.06,1.1)*Sol.rgb)*(.5+9*e*e);continue;} // verre : le soleil s'y reflete
+  if(ch<0){bool am=ch<=-1;float e=am?-1-ch:-ch;al=min(1,al*1.5);col+=tr*al*lum*(am?float3(1.5,.55,.08):float3(1,1.06,1.1)*Sol.rgb)*(.9+9*e*e);continue;} // verre : le soleil s'y reflete
   col+=tr*al*lum*(ch>0?float3(1,.42,.09)*ch*26:Pous.w>.5?Pous.rgb*3.2:float3(.05,.043,.036));if(ch<=0)col*=1-al*.5;}
 }
 // ------------------------------------------------------------------ simulation de fluide
@@ -101,13 +109,15 @@ float3 VitSolide(float3 c){if(Force<=0)return 0;int a=ObstacleEn(WorldCell(c));r
 bool Vapeur(){return Kind<.5&&Bo[0].c.w<-.5;} // capot arrache : de la vapeur, pas une explosion
 bool Gerbe(){return Kind<.5&&Bo[0].c.w<-2.5;} // eau projetee : elle retombe
 bool Poudre(){return Kind<.5&&Bo[0].c.w<-1.5&&Bo[0].c.w>-2.5;} // accident : poussiere et poudre, sans feu
-// Accident : la poussiere sort tout le long de la tole froissee et de dessous la caisse. "dir" : vers ou l'air part.
-float Froisse(float3 w,out float3 dir){float2 S=Bo[1].a.xy,T=float2(-S.y,S.x);float la=Bo[1].a.z,f=Bo[1].a.w,terre=Bo[1].b.x,fort=Bo[1].b.y;float3 d=w-Imp[0].xyz;float al=dot(d.xy,S),x=dot(d.xy,T)/la,hz=d.z;
- float4 n=Noise4(float3(x*2.6,hz*3.1,al*2)+Seed),k=Noise4(w/.19+Seed*3);x+=(n.x-.5)*.5;al+=(k.y-.5)*.22;
- dir=float3(T*(x*(.9+.26*f)*(.5+n.y))+S*(.35+.17*f*n.z)+Bo[1].b.zw*.4,.15+.13*f*n.w*n.w*2)+(k.xyz-.5)*(1+.22*f);
- float bout=1-smoothstep(.55,1.2,abs(x)),tole=exp(-al*al/.030-pow((hz-.38)/.26,2))*(.12+1.0*fort),sol=exp(-pow((al-.15)/.32,2)-hz*hz/.030)*(.25+.5*fort+1.4*terre);
- return bout*(tole+sol)*lerp(.4,1,max(fort,terre))*smoothstep(.30,.72,k.x*.6+n.w*.5);}
-float PartChoc(){float a=Age-Imp[0].w;return a>0&&a<.24?1-a/.24:0;}
+// Accident : l'air et la poussiere pris entre la tole et l'obstacle s'echappent par les deux coins de la caisse, le long des flancs,
+// et par-dessus le capot : c'est ce que voit le conducteur, a qui la voiture cache le point touche. "dir" : vers ou l'air part.
+float Froisse(float3 w,out float3 dir){float2 S=Bo[1].a.xy,T=float2(-S.y,S.x);float la=Bo[1].a.z,f=min(Bo[1].a.w,18),terre=Bo[1].b.x,fort=Bo[1].b.y;float3 d=w-Imp[0].xyz;float al=dot(d.xy,S),x=dot(d.xy,T)/la,hz=d.z;
+ float4 n=Noise4(float3(x*1.9,hz*2.1,al*1.7)+Seed),k=Noise4(w/.24+Seed*3);x+=(n.x-.5)*.35;al+=(k.y-.5)*.25;float ax=abs(x),dehors=smoothstep(.85,1.25,ax);
+ dir=float3(T*(x*(1.0+.24*f)*(.45+1.1*n.y))+S*(dehors*(.6+.20*f)*(.3+1.4*n.z))+Bo[1].b.zw*.4,(1.1+.20*f)*(.35+1.3*n.w)*(1-.45*dehors))+(k.xyz-.5)*(1+.22*f);
+ float coin=exp(-pow((ax-1.42)/.40,2)-pow((al-.12)/.55,2)-pow((hz-.45)/.46,2))*(.45+.75*fort);
+ float tole=(1-smoothstep(1.0,1.4,ax))*exp(-pow((al+.16)/.24,2)-pow((hz-.68)/.36,2))*(.40+.80*fort),sol=(1-smoothstep(1.3,1.9,ax))*exp(-pow((al+.05)/.50,2)-hz*hz/.035)*(.40+.5*fort+1.2*terre);
+ return (coin+tole+sol)*smoothstep(.28,.66,k.x*.55+n.w*.5);}
+float PartChoc(){float a=Age-Imp[0].w;return a>0&&a<.36?1-a/.36:0;}
 #define HAUT (1-Air) // decalages vers le haut propres aux explosions au sol
 float4 Grid(Texture3D<float4> t,float3 c){if(any(c<-.5)||any(c>GridN-.5))return 0;return t.SampleLevel(L,(c+.5)/GridN,0);}
 float Bord(float3 c){float3 e=min(c,GridN-1-c);return saturate(min(e.x,min(e.y,GridN.z-1-c.z))/7.);} // bords ouverts
@@ -140,7 +150,7 @@ float3 Turb(float3 w,float ech){float4 a=Noise4(w/ech+float3(Seed,-Time*1.3,Time
   v.xy+=(Wind-v.xy)*(1-exp(-dt*.35))*saturate(hz/(FireRadius*3)+m.x*.5);
   float monte=0;[loop]for(int i=0;i<NB;i++){float a=Age-Imp[i].w;if(a>0)monte=max(monte,Bo[i].a.w);}
   v.z+=(min(m.y,2)*FireRadius*2.3*monte*(1-.65*Air)-m.x*.3-m.z*2.6)*Buoyancy*dt;if(Vapeur())v.z+=(Gerbe()?-15*saturate(m.x*5)*saturate(Age*2.2-.5):min(m.x,1.5)*(Poudre()?.5f:3.2f))*Buoyancy*dt;if(Gerbe())v+=Turb(w,FireRadius*.32)*FireRadius*16*saturate(m.x*3)*dt;
-  v+=Turb(w,FireRadius*.55)*FireRadius*9*saturate(m.y*1.4+m.w)*dt;if(Poudre()){v+=Turb(w,.34)*13*saturate((m.x+m.z)*2)*exp(-Age*.8)*dt;float p=PartChoc();if(p>0){float3 t;float e=Froisse(w,t);v=lerp(v,t,saturate(e*2.5)*p*(1-exp(-dt*40)));}}
+  v+=Turb(w,FireRadius*.55)*FireRadius*9*saturate(m.y*1.4+m.w)*dt;if(Poudre()){v+=(Turb(w,.34)*13+Turb(w,.95)*9)*saturate((m.x+m.z)*2)*exp(-Age*.8)*dt;float p=PartChoc();if(p>0){float3 t;float e=Froisse(w,t);v=lerp(v,t,saturate(e*2.5)*p*(1-exp(-dt*40)));}}
   [loop]for(int i=0;i<NB;i++){float a=Age-Imp[i].w;if(a<0||a>1.2)continue;
    float R=Bo[i].a.x;float3 o=Imp[i].xyz;
    if(a<.16&&!Poudre()){ // souffle : chasse l'air vers l'exterieur, de travers selon le bruit
@@ -234,8 +244,8 @@ void Relaxer(uint3 id,uint couleur){int3 c=int3(id.x*2+((id.y+id.z+couleur)&1),i
   m.w-=brule;m.y+=brule*1.5;m.x+=brule*.9*SmokeAmount;
   m.y-=dt*(m.y*m.y*1.15+m.y*.35)/feu;
   float fin=1+3*(1-Fade);
-  if(Vapeur())m.x*=exp(-dt*(Gerbe()?.62f:Poudre()?.62f:.75f));m.x*=exp(-dt*fin*.693/max(1,SmokeHalfLife));m.z*=exp(-dt*fin*.693/max(1,SmokeHalfLife*.22));
-  if(Poudre()){float p=PartChoc();if(p>0){float3 t;float e=Froisse(w,t)*p*dt*11,te=.10+.85*Bo[1].b.x;m.x+=e*(1-te)*SmokeAmount;m.z+=e*te*DustAmount;}}
+  if(Vapeur())m.x*=exp(-dt*(Gerbe()?.62f:Poudre()?.40f:.75f));m.x*=exp(-dt*fin*.693/max(1,SmokeHalfLife));m.z*=exp(-dt*fin*.693/max(1,SmokeHalfLife*.22));
+  if(Poudre()){float p=PartChoc();if(p>0){float3 t;float e=Froisse(w,t)*p*dt*19,te=.10+.85*Bo[1].b.x;m.x+=e*(1-te)*SmokeAmount;m.z+=e*te*DustAmount;}}
   [loop]for(int i=0;i<NB;i++){float a=Age-Imp[i].w;if(a<0||a>1.2)continue;
    float R=Bo[i].a.x;float3 o=Imp[i].xyz;
    if(a<.12&&!Poudre()){ // charge : boule irreguliere de combustible incandescent
@@ -315,7 +325,7 @@ void Traverse(float3 ray,float surf,float jit,float3 light,float lum,out float3 
   float te=m.y*(.30+1.65*saturate(1.12-n*1.4))+(n<.5?.0:-.06);
   float3 src=0;float al=0;
   if(d>.002){
-   float sg=d*(feu?3.0/s*saturate(1.25-m.y*.9):(Gerbe()?3.0f:Poudre()?2.5f:Vapeur()?3.6f:11.f)/max(FireRadius,.5))*SmokeOpacity*(1-.55*dust);
+   float sg=d*(feu?3.0/s*saturate(1.25-m.y*.9):(Gerbe()?3.0f:Poudre()?4.6f:Vapeur()?3.6f:11.f)/max(FireRadius,.5))*SmokeOpacity*(1-.55*dust);
    al=1-exp(-sg*ds*prox);
    float o=Ombre(p);float creux=saturate((n-.3)*2.2);o=max(o,.2*sqrt(o));
    float3 alb=feu?float3(.03,.028,.026):lerp(lerp(Bo[0].c.rgb,float3(.05,.045,.042),saturate(m.x*.35)*(Poudre()||Gerbe()?0.f:1.f)),Pous.rgb,dust);
@@ -329,8 +339,8 @@ void Traverse(float3 ray,float surf,float jit,float3 light,float lum,out float3 
   if(te>.12){
    if(feu){float k=smoothstep(.18,.55,te+(n-.5)*.9);em=Braise(.28+te*.82)*lum*19*FireBrightness*k;af=1-exp(-k*3.0/s*ds*prox);}
    else{em=Braise(te*1.25-.22)*lum*(11+9*saturate(te-1.0))*FireBrightness;af=1-exp(-smoothstep(.12,.6,te)*d*16/max(FireRadius,.5)*ds*prox);}}
-  if(feu){col+=tr*(al*src*(1-af*.6)+af*em);tr*=1-max(al,af*.5);}
-  else{float a2=max(al,af*.8);if(a2>0){col+=tr*a2*lerp(src,em,saturate(af/max(al+af*.35,.001)));tr*=1-a2;}}
+  if(feu){Loin(travel-ds*.5,tr*max(al,af*.5));col+=tr*(al*src*(1-af*.6)+af*em);tr*=1-max(al,af*.5);}
+  else{float a2=max(al,af*.8);if(a2>0){Loin(travel-ds*.5,tr*a2);col+=tr*a2*lerp(src,em,saturate(af/max(al+af*.35,.001)));tr*=1-a2;}}
   if(tr<.02){tr=0;break;}}
 }
 float4 MarchBoom(float2 uv,float surfZ,float jit){
@@ -343,23 +353,23 @@ float4 MarchBoom(float2 uv,float surfZ,float jit){
   // bombe qui arrive : point incandescent et trainee
   if(BombDir.w>.5&&a<1.6){float3 tete=o-BombDir.xyz*(250*max(-a,0));float3 ab=-BombDir.xyz*(a<0?90:90*saturate(1-a)),ao=CamPos-tete;float aa=max(dot(ab,ab),1e-3),b1=dot(ray,ab),c1=dot(ray,ao),e1=dot(ab,ao);
    float s=saturate((e1-b1*c1)/max(aa-b1*b1,1e-3)),t=max(0,b1*s-c1);if(t<surf){float d=length(CamPos+ray*t-(tete+ab*s)),fp=t*pixel,wd=max(.45+s*2.2,fp*.8),al=exp(-d*d/(wd*wd))*(1-s)*(a<0?.8:.8*saturate(1-a/1.6))*min(1,1.4/wd+.45);
-    col+=tr*al*lum*1.6*float3(.85,.85,.87);tr*=1-al;
+    Loin(t,tr*al);col+=tr*al*lum*1.6*float3(.85,.85,.87);tr*=1-al;
     if(a<0){float r=max(.7,fp);float3 q=tete-CamPos;float tq=dot(q,ray);if(tq>0&&tq<surf){float dq=length(q-ray*tq);col+=float3(1,.6,.25)*lum*30*exp(-dq*dq/(r*r));}}}}
   if(a<=0)continue;
   // ecume a la surface de l'eau, qui s'etale puis se defait
   if(Pous.w>.5&&Air<.5&&tr>.01&&ray.z<-1e-4){float3 q=CamPos+ray*min((o.z-CamPos.z)/ray.z,surf)-o;float rq=length(q.xy),Rc=R*(.9+1.7*(1-exp(-a*.8)));if(rq<Rc*1.3&&abs(q.z)<1.4){
     float2 u=q.xy/R;float n=Noise4(float3(u*2.3+a*.10,j*3.1+Seed)).x*.55+Noise4(float3(u*6.1-a*.16,j+a*.12)).y*.30+Noise4(float3(u*15,a*.3)).z*.15,b=1-smoothstep(Rc*.45,Rc*1.2,rq),e=b*exp(-a*.16);
-    float al=smoothstep(.62-.50*e,.80-.36*e,n)*saturate(b*3)*saturate(a*7)*(.25+.65*e);col+=tr*al*Lumiere(amb)*(Sol.rgb*.75+Voute.rgb*.30)*Pous.rgb*.95;tr*=1-al;}}
+    float al=smoothstep(.62-.50*e,.80-.36*e,n)*saturate(b*3)*saturate(a*7)*(.25+.65*e);Loin(min((o.z-CamPos.z)/ray.z,surf),tr*al);col+=tr*al*Lumiere(amb)*(Sol.rgb*.75+Voute.rgb*.30)*Pous.rgb*.95;tr*=1-al;}}
   if(Air<.5&&surf<20000&&tr>.01){float3 q=hit-o;float rq=length(q.xy),Rc=R*1.1;if(Pous.w<.5&&Bo[j].c.w>-1.5&&rq<Rc*1.5&&abs(q.z)<2.5){
     float n=Noise4(float3(q.xy*3/Rc,j*3.1+Seed)).x*.6+Noise4(float3(q.xy*11/Rc,j)).y*.4;
     float al=(1-smoothstep(Rc*.2,Rc*(.4+1.05*n),rq))*(1-smoothstep(1.2,2.5,abs(q.z)))*.62*saturate(a*8);
-    col+=tr*al*(sceneC*.16+float3(1,.24,.03)*exp(-a*.6)*smoothstep(.6,.8,n)*(1-smoothstep(0,Rc*.8,rq))*lum*6);tr*=1-al;}
+    Loin(surf,tr*al);col+=tr*al*(sceneC*.16+float3(1,.24,.03)*exp(-a*.6)*smoothstep(.6,.8,n)*(1-smoothstep(0,Rc*.8,rq))*lum*6);tr*=1-al;}
    float3 v=hit-(o+float3(0,0,R*.8));float d2=dot(v,v)/(81*R*R),f=saturate(1-d2);f*=f;
    lueur+=tr*sceneC*float3(1,.52,.2)*f*(4.2*lu+14*coup*FlashPower)*R*R/(dot(v,v)*.45+R*R)*FireBrightness;}
   // onde de choc : une coquille d'air comprime, claire sur son bord, qui file vers l'exterieur
   float on=Bo[j].c.w;if(on>0&&a<.24){float Re=R*.7+75*a,ep=R*.10+3.2*a,k=1-a/.24;float3 oc=o+float3(0,0,R*.4*HAUT)-CamPos;float tc=dot(oc,ray),d2=max(dot(oc,oc)-tc*tc,0),x2=Re*Re-d2;
    if(x2>0){float de=sqrt(x2),di=sqrt(max((Re-ep)*(Re-ep)-d2,0)),ch=0;ch+=saturate((surf-(tc-de))/max(de-di,.01))*step(0,tc-di);ch+=saturate((surf-(tc+di))/max(de-di,.01))*step(0,tc+de);
-    float al=(1-exp(-ch*(de-di)/ep*.22))*on*k*.9;col+=tr*al*lum*float3(1.25,1.3,1.4);tr*=1-al;}}
+    float al=(1-exp(-ch*(de-di)/ep*.22))*on*k*.9;Loin(clamp(tc,0,surf),tr*al);col+=tr*al*lum*float3(1.25,1.3,1.4);tr*=1-al;}}
   if(lu>0||coup>.01){float3 oc=o+float3(0,0,R)-CamPos;float tc=clamp(dot(oc,ray),0,surf+R);oc-=ray*tc;float d2=dot(oc,oc)/(R*R),bord=saturate(1-d2/64);
    lueur+=float3(1,.42,.11)*lum*FireBrightness*lu*bord*bord*(.45*exp(-d2*.55)+.12*exp(-d2*.09));
    lueur+=float3(1,.80,.52)*lum*FlashPower*coup*bord*(30*exp(-d2*1.6)+3*exp(-d2*.10));}}
@@ -404,7 +414,7 @@ float4 MarchTir(float2 uv,float surfZ,float jit){
   
   float3 lit=alb*light*(Sol.rgb*1.6*o*(.5+.7*cr)+Voute.rgb*.5*(.4+.6*cr))*lerp(1,.86,du);
   if(eclair>0){float3 e=p-Imp[der].xyz;lit+=float3(1,.55,.2)*lum*eclair*2.2*FireBrightness/(1+dot(e,e)*14);}
-  col+=tr*al*lit;tr*=1-al;if(tr<.02)break;}
+  Loin(travel-ds*.5,tr*al);col+=tr*al*lit;tr*=1-al;if(tr<.02)break;}
  if(eclair>0){float3 o=Imp[der].xyz,n=Je[der*PAR].a.xyz;float f=Je[der*PAR].a.w; // gaz incandescents, dans l'axe
   float al_=frac(Imp[der].w*47.13+Seed),be=frac(Imp[der].w*91.7);float3 co_=normalize(cross(n,float3(0,0,1))+1e-4),su=cross(co_,n);
   // une langue dans l'axe et deux courtes sur les cotes, differentes a chaque coup
